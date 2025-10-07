@@ -146,13 +146,7 @@ def build_standup_schedule_modal(
                             "text": {"type": "plain_text", "text": "Mention @here when posting standup prompt"},
                             "value": "yes"
                         }
-                    ],
-                    "initial_options": [
-                        {
-                            "text": {"type": "plain_text", "text": "Mention @here when posting standup prompt"},
-                            "value": "yes"
-                        }
-                    ] if default_mention else []
+                    ]
                 }
             },
             {
@@ -170,6 +164,15 @@ def build_standup_schedule_modal(
             }
         ]
     }
+
+    # Add initial_options for mention_here checkbox if default is True
+    if default_mention:
+        modal["blocks"][4]["element"]["initial_options"] = [
+            {
+                "text": {"type": "plain_text", "text": "Mention @here when posting standup prompt"},
+                "value": "yes"
+            }
+        ]
 
     # Add schedule_id to private_metadata if editing
     if is_edit and "id" in schedule_data:
