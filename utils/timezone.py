@@ -2,7 +2,7 @@
 Timezone utilities for handling time conversions.
 """
 from datetime import datetime, time
-from typing import List, Tuple
+from typing import List, Tuple, Dict, Any
 import pytz
 
 
@@ -45,8 +45,6 @@ def get_timezone_options() -> List[Dict[str, Any]]:
     Returns:
         List of option dicts for Slack Block Kit
     """
-    from typing import Dict, Any
-
     options = []
     for tz in get_all_timezones():
         options.append({
