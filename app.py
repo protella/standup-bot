@@ -80,25 +80,27 @@ def handle_submit_standup(ack, body, client):
 
 
 # Dynamic action handlers for schedule management
-@slack_app.action({"action_id": "edit_schedule_.*"})
+import re
+
+@slack_app.action(re.compile(r"^edit_schedule_\d+$"))
 def handle_edit(ack, body, client):
     """Handle edit schedule button clicks."""
     actions.handle_edit_schedule_button(ack, body, client)
 
 
-@slack_app.action({"action_id": "toggle_schedule_.*"})
+@slack_app.action(re.compile(r"^toggle_schedule_\d+$"))
 def handle_toggle(ack, body, client):
     """Handle pause/resume schedule button clicks."""
     actions.handle_toggle_schedule_button(ack, body, client)
 
 
-@slack_app.action({"action_id": "delete_schedule_.*"})
+@slack_app.action(re.compile(r"^delete_schedule_\d+$"))
 def handle_delete(ack, body, client):
     """Handle delete schedule button clicks."""
     actions.handle_delete_schedule_button(ack, body, client)
 
 
-@slack_app.action({"action_id": "delete_pto_.*"})
+@slack_app.action(re.compile(r"^delete_pto_\d+$"))
 def handle_delete_pto(ack, body, client):
     """Handle delete PTO button clicks."""
     actions.handle_delete_pto_button(ack, body, client)
