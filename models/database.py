@@ -1,7 +1,7 @@
 """
 Database setup and session management.
 """
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, scoped_session
 from contextlib import contextmanager
 import config
@@ -13,6 +13,14 @@ engine = create_engine(
     echo=False,  # Set to True for SQL debugging
     connect_args={"check_same_thread": False} if "sqlite" in config.DATABASE_URL else {}
 )
+
+# Enable WAL mode for SQLite (better concurrency)
+if "sqlite" in config.DATABASE_URL:
+    @event.listens_for(engine, "connect")
+    def set_sqlite_pragma(dbapi_conn, connection_record):
+        cursor = dbapi_conn.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.close()
 
 # Create session factory
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
