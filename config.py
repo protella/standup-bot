@@ -13,10 +13,6 @@ SLACK_BOT_TOKEN = os.getenv("SLACK_BOT_TOKEN")
 SLACK_SIGNING_SECRET = os.getenv("SLACK_SIGNING_SECRET")
 SLACK_APP_TOKEN = os.getenv("SLACK_APP_TOKEN")
 
-# Server Configuration
-PORT = int(os.getenv("PORT", "3000"))
-HOST = os.getenv("HOST", "0.0.0.0")
-
 # Database Configuration
 DATA_DIR = os.getenv("DATA_DIR", "./data")
 DATABASE_NAME = os.getenv("DATABASE_NAME", "standup.db")
@@ -39,7 +35,7 @@ def validate_config():
     """
     required_vars = {
         "SLACK_BOT_TOKEN": SLACK_BOT_TOKEN,
-        "SLACK_SIGNING_SECRET": SLACK_SIGNING_SECRET,
+        "SLACK_APP_TOKEN": SLACK_APP_TOKEN,
     }
 
     missing = [key for key, value in required_vars.items() if not value]

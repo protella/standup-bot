@@ -4,8 +4,7 @@ Slack Standup Bot - Main application entry point.
 """
 import logging
 from slack_bolt import App
-from slack_bolt.adapter.flask import SlackRequestHandler
-from flask import Flask, request
+from slack_bolt.adapter.socket_mode import SocketModeHandler
 
 import config
 from models.database import init_db, close_db
@@ -26,16 +25,13 @@ except ValueError as e:
     logger.error(f"Configuration error: {e}")
     raise
 
-# Initialize Slack Bolt app (HTTP mode)
-slack_app = App(
-    token=config.SLACK_BOT_TOKEN,
-    signing_secret=config.SLACK_SIGNING_SECRET,
-    process_before_response=True  # Important for HTTP mode
-)
+# Initialize database
+logger.info("Initializing database...")
+init_db()
+logger.info("Database initialized successfully")
 
-# Initialize Flask app for HTTP server
-flask_app = Flask(__name__)
-handler = SlackRequestHandler(slack_app)
+# Initialize Slack Bolt app (Socket Mode)
+slack_app = App(token=config.SLACK_BOT_TOKEN)
 
 
 # Register slash command handlers
@@ -51,50 +47,23 @@ def handle_pto_command(ack, command, client):
     commands.handle_pto(ack, command, client)
 
 
-# Flask routes
-@flask_app.route("/slack/events", methods=["POST"])
-def slack_events():
-    """Handle all Slack events and commands."""
-    return handler.handle(request)
-
-
-@flask_app.route("/health", methods=["GET"])
-def health_check():
-    """Health check endpoint."""
-    return {"status": "ok", "service": "standup-bot"}, 200
-
-
-# Application lifecycle
-@flask_app.before_request
-def before_first_request():
-    """Initialize database on first request."""
-    if not hasattr(flask_app, "db_initialized"):
-        logger.info("Initializing database...")
-        init_db()
-        flask_app.db_initialized = True
-        logger.info("Database initialized successfully")
-
-
+# Cleanup on shutdown
 def cleanup():
     """Cleanup on shutdown."""
     logger.info("Shutting down...")
     close_db()
 
 
-# Register cleanup handler
 import atexit
 atexit.register(cleanup)
 
 
 if __name__ == "__main__":
-    logger.info(f"Starting Standup Bot on {config.HOST}:{config.PORT}")
+    logger.info("Starting Standup Bot in Socket Mode")
     logger.info(f"Database: {config.DATABASE_URL}")
     logger.info(f"Timezone: {config.DEFAULT_TIMEZONE}")
 
-    # Run Flask development server
-    # For production, use gunicorn: gunicorn -w 4 -b 0.0.0.0:3000 app:flask_app
-    flask_app.run(
-        host=config.HOST,
-        port=config.PORT,
-        debug=False
-    )
+    # Start Socket Mode handler
+    handler = SocketModeHandler(slack_app, config.SLACK_APP_TOKEN)
+    logger.info("Connecting to Slack via WebSocket...")
+    handler.start()  # Blocks until CTRL+C
