@@ -1,0 +1,6 @@
+slack-bolt
+python-dotenv
+APScheduler
+pytz
+SQLAlchemy
+gunicorn
