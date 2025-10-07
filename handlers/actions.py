@@ -94,10 +94,10 @@ def handle_create_schedule_button(ack, body, client):
     channel_id = body["view"]["private_metadata"]  # Stored in management modal
 
     try:
-        # Open schedule creation modal
+        # Push schedule creation modal on top of management modal
         modal = build_standup_schedule_modal()
         modal["private_metadata"] = channel_id
-        client.views_open(trigger_id=trigger_id, view=modal)
+        client.views_push(trigger_id=trigger_id, view=modal)
 
         logger.info("Opened schedule creation modal")
 
