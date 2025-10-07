@@ -20,7 +20,7 @@ def handle_standup_schedule_submission(ack, body, client, view):
         view: View payload with form data
     """
     user_id = body["user"]["id"]
-    channel_id = view["private_metadata"]  # Channel ID stored in metadata
+    metadata = view["private_metadata"]  # Either channel_id or schedule_id
 
     # Parse form values
     values = view["state"]["values"]
@@ -70,13 +70,12 @@ def handle_standup_schedule_submission(ack, body, client, view):
             "questions": questions
         }
 
-        # Check if editing (schedule_id in private_metadata)
-        schedule_id_str = view.get("private_metadata", "")
-
-        if schedule_id_str and schedule_id_str != channel_id:  # It's a schedule ID, not channel ID
-            # Update existing schedule
-            schedule_id = int(schedule_id_str)
-            standup_service.update_standup_schedule(schedule_id, schedule_data)
+        # Determine if editing by checking if metadata is numeric (schedule_id) or starts with C (channel_id)
+        if metadata and metadata.isdigit():
+            # Editing existing schedule
+            schedule_id = int(metadata)
+            schedule = standup_service.update_standup_schedule(schedule_id, schedule_data)
+            channel_id = schedule.channel_id
 
             # TODO: Update scheduler job
 
@@ -87,7 +86,8 @@ def handle_standup_schedule_submission(ack, body, client, view):
                 text=f"✅ Standup schedule updated successfully!"
             )
         else:
-            # Create new schedule
+            # Creating new schedule
+            channel_id = metadata
             schedule = standup_service.create_standup_schedule(
                 channel_id=channel_id,
                 creator_user_id=user_id,
