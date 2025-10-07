@@ -2,12 +2,13 @@
 Business logic for standup operations.
 """
 import logging
+from datetime import datetime
+from models.database import get_db_session
+from models.schemas import StandupSchedule, StandupResponse
+from utils.timezone import convert_time_to_utc, convert_time_from_utc, parse_time_input
 
 logger = logging.getLogger(__name__)
 
-
-# Placeholder for standup service functions
-# These will be implemented in the next phase
 
 def create_standup_schedule(channel_id, creator_user_id, schedule_data):
     """
@@ -17,16 +18,43 @@ def create_standup_schedule(channel_id, creator_user_id, schedule_data):
         channel_id: Slack channel ID
         creator_user_id: Slack user ID of creator
         schedule_data: Dict with schedule configuration
+            - schedule_time: Time in local timezone (HH:MM)
+            - timezone: Timezone string
+            - active_days: List of day integers [0-6]
+            - post_location: "channel" or "thread"
+            - mention_here: Boolean
+            - questions: List of question strings
 
     Returns:
         StandupSchedule model instance
     """
-    logger.info(f"create_standup_schedule called - not yet implemented")
-    # TODO: Validate schedule data
-    # TODO: Convert local time to UTC
-    # TODO: Create database record
-    # TODO: Return schedule object
-    pass
+    # Validate and parse time
+    parse_time_input(schedule_data["schedule_time"])
+
+    # Convert local time to UTC
+    utc_time = convert_time_to_utc(
+        schedule_data["schedule_time"],
+        schedule_data["timezone"]
+    )
+
+    with get_db_session() as session:
+        schedule = StandupSchedule(
+            channel_id=channel_id,
+            creator_user_id=creator_user_id,
+            schedule_time=utc_time,
+            timezone=schedule_data["timezone"],
+            active_days=schedule_data["active_days"],
+            post_location=schedule_data["post_location"],
+            mention_here=schedule_data.get("mention_here", False),
+            questions=schedule_data["questions"],
+            is_active=True
+        )
+        session.add(schedule)
+        session.flush()
+        schedule_id = schedule.id
+
+    logger.info(f"Created standup schedule {schedule_id} for channel {channel_id}")
+    return schedule
 
 
 def get_user_schedules(user_id, channel_id=None):
@@ -40,10 +68,39 @@ def get_user_schedules(user_id, channel_id=None):
     Returns:
         List of StandupSchedule instances
     """
-    logger.info(f"get_user_schedules called - not yet implemented")
-    # TODO: Query database
-    # TODO: Return list of schedules
-    pass
+    with get_db_session() as session:
+        query = session.query(StandupSchedule).filter(
+            StandupSchedule.creator_user_id == user_id
+        )
+
+        if channel_id:
+            query = query.filter(StandupSchedule.channel_id == channel_id)
+
+        schedules = query.order_by(StandupSchedule.created_at.desc()).all()
+
+        # Detach from session to use outside context
+        session.expunge_all()
+        return schedules
+
+
+def get_schedule_by_id(schedule_id):
+    """
+    Get a schedule by ID.
+
+    Args:
+        schedule_id: Schedule database ID
+
+    Returns:
+        StandupSchedule instance or None
+    """
+    with get_db_session() as session:
+        schedule = session.query(StandupSchedule).filter(
+            StandupSchedule.id == schedule_id
+        ).first()
+
+        if schedule:
+            session.expunge(schedule)
+        return schedule
 
 
 def update_standup_schedule(schedule_id, schedule_data):
@@ -57,12 +114,36 @@ def update_standup_schedule(schedule_id, schedule_data):
     Returns:
         Updated StandupSchedule instance
     """
-    logger.info(f"update_standup_schedule called - not yet implemented")
-    # TODO: Validate schedule data
-    # TODO: Update database record
-    # TODO: Update scheduled job
-    # TODO: Return updated schedule
-    pass
+    # Validate and parse time
+    parse_time_input(schedule_data["schedule_time"])
+
+    # Convert local time to UTC
+    utc_time = convert_time_to_utc(
+        schedule_data["schedule_time"],
+        schedule_data["timezone"]
+    )
+
+    with get_db_session() as session:
+        schedule = session.query(StandupSchedule).filter(
+            StandupSchedule.id == schedule_id
+        ).first()
+
+        if not schedule:
+            raise ValueError(f"Schedule {schedule_id} not found")
+
+        schedule.schedule_time = utc_time
+        schedule.timezone = schedule_data["timezone"]
+        schedule.active_days = schedule_data["active_days"]
+        schedule.post_location = schedule_data["post_location"]
+        schedule.mention_here = schedule_data.get("mention_here", False)
+        schedule.questions = schedule_data["questions"]
+        schedule.updated_at = datetime.utcnow()
+
+        session.flush()
+        session.expunge(schedule)
+
+    logger.info(f"Updated standup schedule {schedule_id}")
+    return schedule
 
 
 def toggle_schedule_active(schedule_id):
@@ -75,10 +156,23 @@ def toggle_schedule_active(schedule_id):
     Returns:
         Updated StandupSchedule instance
     """
-    logger.info(f"toggle_schedule_active called - not yet implemented")
-    # TODO: Toggle is_active flag
-    # TODO: Pause/resume scheduled job
-    pass
+    with get_db_session() as session:
+        schedule = session.query(StandupSchedule).filter(
+            StandupSchedule.id == schedule_id
+        ).first()
+
+        if not schedule:
+            raise ValueError(f"Schedule {schedule_id} not found")
+
+        schedule.is_active = not schedule.is_active
+        schedule.updated_at = datetime.utcnow()
+
+        new_status = schedule.is_active
+        session.flush()
+        session.expunge(schedule)
+
+    logger.info(f"Toggled schedule {schedule_id} active status to {new_status}")
+    return schedule
 
 
 def delete_standup_schedule(schedule_id):
@@ -91,10 +185,18 @@ def delete_standup_schedule(schedule_id):
     Returns:
         True if deleted successfully
     """
-    logger.info(f"delete_standup_schedule called - not yet implemented")
-    # TODO: Delete database record
-    # TODO: Remove scheduled job
-    pass
+    with get_db_session() as session:
+        schedule = session.query(StandupSchedule).filter(
+            StandupSchedule.id == schedule_id
+        ).first()
+
+        if not schedule:
+            raise ValueError(f"Schedule {schedule_id} not found")
+
+        session.delete(schedule)
+
+    logger.info(f"Deleted standup schedule {schedule_id}")
+    return True
 
 
 def save_standup_response(schedule_id, user_id, channel_id, answers, thread_ts=None):
@@ -111,7 +213,33 @@ def save_standup_response(schedule_id, user_id, channel_id, answers, thread_ts=N
     Returns:
         StandupResponse instance
     """
-    logger.info(f"save_standup_response called - not yet implemented")
-    # TODO: Create database record
-    # TODO: Return response object
-    pass
+    with get_db_session() as session:
+        response = StandupResponse(
+            schedule_id=schedule_id,
+            user_id=user_id,
+            channel_id=channel_id,
+            thread_ts=thread_ts,
+            answers=answers
+        )
+        session.add(response)
+        session.flush()
+        response_id = response.id
+
+    logger.info(f"Saved standup response {response_id} for user {user_id}")
+    return response
+
+
+def get_all_active_schedules():
+    """
+    Get all active schedules for scheduler initialization.
+
+    Returns:
+        List of active StandupSchedule instances
+    """
+    with get_db_session() as session:
+        schedules = session.query(StandupSchedule).filter(
+            StandupSchedule.is_active == True
+        ).all()
+
+        session.expunge_all()
+        return schedules
