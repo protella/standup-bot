@@ -8,7 +8,7 @@ from slack_bolt.adapter.socket_mode import SocketModeHandler
 
 import config
 from models.database import init_db, close_db
-from handlers import commands
+from handlers import commands, views, actions
 
 # Configure logging
 logging.basicConfig(
@@ -45,6 +45,63 @@ def handle_standup_command(ack, command, client):
 def handle_pto_command(ack, command, client):
     """Handle /pto slash command."""
     commands.handle_pto(ack, command, client)
+
+
+# Register view submission handlers
+@slack_app.view("standup_schedule_submission")
+def handle_schedule_view(ack, body, client, view):
+    """Handle standup schedule modal submission."""
+    views.handle_standup_schedule_submission(ack, body, client, view)
+
+
+@slack_app.view("standup_submission")
+def handle_standup_view(ack, body, client, view):
+    """Handle standup update modal submission."""
+    views.handle_standup_submission(ack, body, client, view)
+
+
+@slack_app.view("pto_submission")
+def handle_pto_view(ack, body, client, view):
+    """Handle PTO modal submission."""
+    views.handle_pto_submission(ack, body, client, view)
+
+
+# Register action handlers
+@slack_app.action("create_new_schedule")
+def handle_create_new(ack, body, client):
+    """Handle 'Create New Schedule' button click."""
+    actions.handle_create_schedule_button(ack, body, client)
+
+
+@slack_app.action("submit_standup")
+def handle_submit_standup(ack, body, client):
+    """Handle 'Submit Update' button click."""
+    actions.handle_submit_standup_button(ack, body, client)
+
+
+# Dynamic action handlers for schedule management
+@slack_app.action({"action_id": "edit_schedule_.*"})
+def handle_edit(ack, body, client):
+    """Handle edit schedule button clicks."""
+    actions.handle_edit_schedule_button(ack, body, client)
+
+
+@slack_app.action({"action_id": "toggle_schedule_.*"})
+def handle_toggle(ack, body, client):
+    """Handle pause/resume schedule button clicks."""
+    actions.handle_toggle_schedule_button(ack, body, client)
+
+
+@slack_app.action({"action_id": "delete_schedule_.*"})
+def handle_delete(ack, body, client):
+    """Handle delete schedule button clicks."""
+    actions.handle_delete_schedule_button(ack, body, client)
+
+
+@slack_app.action({"action_id": "delete_pto_.*"})
+def handle_delete_pto(ack, body, client):
+    """Handle delete PTO button clicks."""
+    actions.handle_delete_pto_button(ack, body, client)
 
 
 # Cleanup on shutdown

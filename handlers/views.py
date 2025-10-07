@@ -2,12 +2,12 @@
 View submission handlers for modals.
 """
 import logging
+import json
+from services import standup as standup_service
+from utils.blocks import build_standup_response_blocks
 
 logger = logging.getLogger(__name__)
 
-
-# Placeholder for view handlers
-# These will be implemented in the next phase
 
 def handle_standup_schedule_submission(ack, body, client, view):
     """
@@ -19,13 +19,111 @@ def handle_standup_schedule_submission(ack, body, client, view):
         client: Slack client instance
         view: View payload with form data
     """
-    ack()
-    logger.info("Standup schedule submission - handler not yet implemented")
-    # TODO: Parse form data
-    # TODO: Convert time to UTC
-    # TODO: Save to database
-    # TODO: Schedule cron job
-    # TODO: Send confirmation message
+    user_id = body["user"]["id"]
+    channel_id = view["private_metadata"]  # Channel ID stored in metadata
+
+    # Parse form values
+    values = view["state"]["values"]
+
+    try:
+        # Extract form data
+        schedule_time = values["schedule_time"]["time_input"]["value"]
+        timezone = values["timezone"]["timezone_select"]["selected_option"]["value"]
+
+        # Parse active days from checkboxes
+        active_days_options = values["active_days"]["days_checkboxes"].get("selected_options", [])
+        active_days = [int(opt["value"]) for opt in active_days_options]
+
+        post_location = values["post_location"]["location_radio"]["selected_option"]["value"]
+
+        # Parse mention_here checkbox
+        mention_options = values["mention_here"]["mention_checkbox"].get("selected_options", [])
+        mention_here = len(mention_options) > 0
+
+        # Parse questions (one per line)
+        questions_text = values["questions"]["questions_input"]["value"]
+        questions = [q.strip() for q in questions_text.split("\n") if q.strip()]
+
+        # Validate
+        if not questions:
+            ack(response_action="errors", errors={
+                "questions": "Please provide at least one question"
+            })
+            return
+
+        if not active_days:
+            ack(response_action="errors", errors={
+                "active_days": "Please select at least one day"
+            })
+            return
+
+        # Acknowledge submission
+        ack()
+
+        # Build schedule data
+        schedule_data = {
+            "schedule_time": schedule_time,
+            "timezone": timezone,
+            "active_days": active_days,
+            "post_location": post_location,
+            "mention_here": mention_here,
+            "questions": questions
+        }
+
+        # Check if editing (schedule_id in private_metadata)
+        schedule_id_str = view.get("private_metadata", "")
+
+        if schedule_id_str and schedule_id_str != channel_id:  # It's a schedule ID, not channel ID
+            # Update existing schedule
+            schedule_id = int(schedule_id_str)
+            standup_service.update_standup_schedule(schedule_id, schedule_data)
+
+            # TODO: Update scheduler job
+
+            # Send confirmation
+            client.chat_postEphemeral(
+                channel=channel_id,
+                user=user_id,
+                text=f"✅ Standup schedule updated successfully!"
+            )
+        else:
+            # Create new schedule
+            schedule = standup_service.create_standup_schedule(
+                channel_id=channel_id,
+                creator_user_id=user_id,
+                schedule_data=schedule_data
+            )
+
+            # TODO: Add scheduler job
+
+            # Send confirmation
+            client.chat_postEphemeral(
+                channel=channel_id,
+                user=user_id,
+                text=f"✅ Standup schedule created! Daily standup will run at {schedule_time} {timezone}"
+            )
+
+        logger.info(f"Standup schedule saved for user {user_id} in channel {channel_id}")
+
+    except ValueError as e:
+        # Validation error
+        logger.error(f"Validation error in standup schedule submission: {e}")
+        ack(response_action="errors", errors={
+            "schedule_time": str(e)
+        })
+    except Exception as e:
+        logger.error(f"Error handling standup schedule submission: {e}", exc_info=True)
+        # Acknowledge anyway to close modal
+        ack()
+        # Send error message
+        try:
+            client.chat_postEphemeral(
+                channel=channel_id,
+                user=user_id,
+                text=f"❌ Error: {str(e)}"
+            )
+        except:
+            pass
 
 
 def handle_standup_submission(ack, body, client, view):
@@ -39,11 +137,57 @@ def handle_standup_submission(ack, body, client, view):
         view: View payload with form data
     """
     ack()
-    logger.info("Standup update submission - handler not yet implemented")
-    # TODO: Parse answers
-    # TODO: Save to database
-    # TODO: Format and post to channel/thread
-    # TODO: Send confirmation
+
+    user_id = body["user"]["id"]
+
+    try:
+        # Parse metadata
+        metadata = json.loads(view["private_metadata"])
+        schedule_id = metadata["schedule_id"]
+        channel_id = metadata["channel_id"]
+        message_ts = metadata.get("message_ts")
+        questions = metadata["questions"]
+
+        # Parse answers
+        values = view["state"]["values"]
+        answers = {}
+
+        for idx, question in enumerate(questions):
+            answer = values[f"question_{idx}"][f"answer_{idx}"]["value"]
+            answers[question] = answer
+
+        # Save response to database
+        standup_service.save_standup_response(
+            schedule_id=schedule_id,
+            user_id=user_id,
+            channel_id=channel_id,
+            answers=answers,
+            thread_ts=message_ts
+        )
+
+        # Post formatted response to channel
+        blocks = build_standup_response_blocks(user_id, answers)
+
+        client.chat_postMessage(
+            channel=channel_id,
+            blocks=blocks,
+            text=f"Standup update from <@{user_id}>",
+            thread_ts=message_ts  # Thread if message_ts provided
+        )
+
+        logger.info(f"Standup response posted for user {user_id} in channel {channel_id}")
+
+    except Exception as e:
+        logger.error(f"Error handling standup submission: {e}", exc_info=True)
+        # Try to send error message
+        try:
+            client.chat_postEphemeral(
+                channel=channel_id,
+                user=user_id,
+                text=f"❌ Error submitting standup: {str(e)}"
+            )
+        except:
+            pass
 
 
 def handle_pto_submission(ack, body, client, view):
@@ -57,8 +201,64 @@ def handle_pto_submission(ack, body, client, view):
         view: View payload with form data
     """
     ack()
-    logger.info("PTO submission - handler not yet implemented")
-    # TODO: Parse dates, note, channels
-    # TODO: Validate date range
-    # TODO: Save to database
-    # TODO: Send confirmation message
+
+    user_id = body["user"]["id"]
+
+    try:
+        # Parse form values
+        values = view["state"]["values"]
+
+        start_date_str = values["start_date"]["start_date_picker"]["selected_date"]
+        end_date_str = values["end_date"]["end_date_picker"]["selected_date"]
+        note = values["note"]["note_input"].get("value", "")
+        channels = values["channels"]["channels_select"]["selected_channels"]
+
+        # Import here to avoid circular dependency
+        from datetime import datetime
+        from services import pto as pto_service
+
+        # Parse dates
+        start_date = datetime.strptime(start_date_str, "%Y-%m-%d").date()
+        end_date = datetime.strptime(end_date_str, "%Y-%m-%d").date()
+
+        # Validate
+        if end_date < start_date:
+            client.chat_postEphemeral(
+                channel=channels[0] if channels else user_id,
+                user=user_id,
+                text="❌ Error: End date must be after start date"
+            )
+            return
+
+        # Get user info for display name
+        user_info = client.users_info(user=user_id)
+        user_name = user_info["user"]["real_name"] or user_info["user"]["name"]
+
+        # Create PTO entry
+        pto_service.create_pto_entry(
+            user_id=user_id,
+            user_name=user_name,
+            start_date=start_date,
+            end_date=end_date,
+            note=note,
+            channels=channels
+        )
+
+        # Format date range for confirmation
+        if start_date == end_date:
+            date_str = start_date.strftime("%b %d, %Y")
+        else:
+            date_str = f"{start_date.strftime('%b %d')} - {end_date.strftime('%b %d, %Y')}"
+
+        # Send confirmation
+        channel_names = ", ".join([f"<#{ch}>" for ch in channels])
+        client.chat_postEphemeral(
+            channel=channels[0],
+            user=user_id,
+            text=f"✅ PTO scheduled for {date_str}\nAnnouncements will be posted to: {channel_names}"
+        )
+
+        logger.info(f"PTO created for user {user_id}: {start_date} to {end_date}")
+
+    except Exception as e:
+        logger.error(f"Error handling PTO submission: {e}", exc_info=True)
