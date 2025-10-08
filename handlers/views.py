@@ -244,6 +244,24 @@ def handle_standup_schedule_submission(ack, body, client, view):
             "schedule_time": str(e)
         })
     except Exception as e:
+        from slack_sdk.errors import SlackApiError
+
+        # Handle Slack API errors gracefully
+        if isinstance(e, SlackApiError):
+            error_code = e.response.get("error", "unknown")
+            if error_code in ["channel_not_found", "not_in_channel", "missing_scope"]:
+                logger.warning(f"Slack API error in schedule submission: {error_code} (user: {user_id})")
+                ack()
+                try:
+                    client.chat_postEphemeral(
+                        channel=channel_id,
+                        user=user_id,
+                        text=f"❌ Cannot access this channel. Please invite the bot to the channel first."
+                    )
+                except:
+                    pass
+                return
+
         logger.error(f"Error handling standup schedule submission: {e}", exc_info=True)
         # Acknowledge anyway to close modal
         ack()
@@ -314,6 +332,15 @@ def handle_standup_submission(ack, body, client, view):
         logger.info(f"Standup response {action_text} for user {user_id} in channel {channel_id}")
 
     except Exception as e:
+        from slack_sdk.errors import SlackApiError
+
+        # Handle Slack API errors gracefully
+        if isinstance(e, SlackApiError):
+            error_code = e.response.get("error", "unknown")
+            if error_code in ["channel_not_found", "not_in_channel", "missing_scope"]:
+                logger.warning(f"Slack API error in standup submission: {error_code} (user: {user_id})")
+                return
+
         logger.error(f"Error handling standup submission: {e}", exc_info=True)
         # Try to send error message
         try:

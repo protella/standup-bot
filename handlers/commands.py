@@ -138,6 +138,15 @@ def handle_standup(ack, command, client):
             client.views_open(trigger_id=trigger_id, view=modal)
 
     except Exception as e:
+        from slack_sdk.errors import SlackApiError
+
+        # Handle Slack API errors gracefully
+        if isinstance(e, SlackApiError):
+            error_code = e.response.get("error", "unknown")
+            if error_code in ["channel_not_found", "not_in_channel", "missing_scope"]:
+                logger.warning(f"Slack API error in /standup command: {error_code} (user: {user_id}, channel: {channel_id})")
+                return
+
         logger.error(f"Error handling /standup command: {e}", exc_info=True)
         # Send error message
         try:
@@ -198,6 +207,15 @@ def handle_pto(ack, command, client):
         client.views_open(trigger_id=trigger_id, view=modal)
 
     except Exception as e:
+        from slack_sdk.errors import SlackApiError
+
+        # Handle Slack API errors gracefully
+        if isinstance(e, SlackApiError):
+            error_code = e.response.get("error", "unknown")
+            if error_code in ["channel_not_found", "not_in_channel", "missing_scope"]:
+                logger.warning(f"Slack API error in /pto command: {error_code} (user: {user_id}, channel: {channel_id})")
+                return
+
         logger.error(f"Error handling /pto command: {e}", exc_info=True)
         try:
             client.chat_postEphemeral(

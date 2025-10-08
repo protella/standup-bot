@@ -5,12 +5,28 @@ import logging
 from datetime import date
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.events import EVENT_JOB_EXECUTED, EVENT_JOB_ERROR, EVENT_JOB_MISSED
 import config
 from services import standup as standup_service
 from services import pto as pto_service
 from utils.blocks import build_standup_prompt_blocks, build_pto_announcement_blocks
 
 logger = logging.getLogger(__name__)
+
+
+def job_executed_listener(event):
+    """Log when jobs execute successfully."""
+    logger.info(f"✓ Job executed: {event.job_id}")
+
+
+def job_error_listener(event):
+    """Log when jobs fail."""
+    logger.error(f"✗ Job error: {event.job_id} - {event.exception}")
+
+
+def job_missed_listener(event):
+    """Log when jobs are missed."""
+    logger.warning(f"⚠ Job missed: {event.job_id}")
 
 # Global scheduler instance
 scheduler = None
@@ -35,9 +51,34 @@ def init_scheduler():
         logger.warning("Scheduler already initialized")
         return scheduler
 
-    scheduler = BackgroundScheduler()
+    # Configure scheduler with proper settings for reliable execution
+    # Use ThreadPoolExecutor with dedicated threads for job execution
+    from apscheduler.executors.pool import ThreadPoolExecutor
+
+    executors = {
+        'default': ThreadPoolExecutor(10)  # Up to 10 concurrent job threads
+    }
+
+    job_defaults = {
+        'coalesce': True,  # Combine multiple missed executions into one
+        'max_instances': 3,  # Allow up to 3 instances of same job to run concurrently
+        'misfire_grace_time': 15  # Only fire jobs up to 15 seconds late (not 60!)
+    }
+
+    scheduler = BackgroundScheduler(
+        executors=executors,
+        job_defaults=job_defaults
+    )
+
+    # Add event listeners for debugging
+    scheduler.add_listener(job_executed_listener, EVENT_JOB_EXECUTED)
+    scheduler.add_listener(job_error_listener, EVENT_JOB_ERROR)
+    scheduler.add_listener(job_missed_listener, EVENT_JOB_MISSED)
+
     scheduler.start()
     logger.info("Scheduler started successfully")
+    logger.info(f"Scheduler state: {scheduler.state}")
+    logger.info(f"Scheduler timezone: {scheduler.timezone}")
 
     # Load all active standup schedules from database and add jobs
     try:
@@ -200,8 +241,10 @@ def trigger_standup_prompt(schedule_id):
             logger.warning(f"Schedule {schedule_id} not found or inactive")
             return
 
-        # Build standup prompt blocks
-        blocks = build_standup_prompt_blocks(mention_here=schedule.mention_here)
+        # Build standup prompt blocks with today's date
+        from datetime import datetime
+        post_date = datetime.utcnow().date().isoformat()
+        blocks = build_standup_prompt_blocks(mention_here=schedule.mention_here, post_date=post_date)
 
         # Post to channel
         response = slack_client.chat_postMessage(
@@ -218,7 +261,19 @@ def trigger_standup_prompt(schedule_id):
         logger.info(f"Posted standup prompt for schedule {schedule_id} in channel {schedule.channel_id}")
 
     except Exception as e:
-        logger.error(f"Error triggering standup for schedule {schedule_id}: {e}", exc_info=True)
+        from slack_sdk.errors import SlackApiError
+
+        # If channel not found, deactivate the schedule
+        if isinstance(e, SlackApiError) and e.response.get("error") == "channel_not_found":
+            logger.warning(f"Channel not found for schedule {schedule_id}, deactivating schedule")
+            try:
+                standup_service.delete_schedule(schedule_id)
+                remove_standup_job(schedule_id)
+                logger.info(f"Deactivated orphaned schedule {schedule_id}")
+            except Exception as cleanup_error:
+                logger.error(f"Failed to cleanup schedule {schedule_id}: {cleanup_error}")
+        else:
+            logger.error(f"Error triggering standup for schedule {schedule_id}: {e}", exc_info=True)
 
 
 def trigger_daily_pto_announcement():

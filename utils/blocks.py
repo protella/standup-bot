@@ -45,16 +45,23 @@ def build_actions_block(elements: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
-def build_standup_prompt_blocks(mention_here: bool = False) -> List[Dict[str, Any]]:
+def build_standup_prompt_blocks(mention_here: bool = False, post_date: str = None) -> List[Dict[str, Any]]:
     """
     Build blocks for the daily standup prompt message.
 
     Args:
         mention_here: Whether to include @here mention
+        post_date: ISO format date string (YYYY-MM-DD) for the standup day
 
     Returns:
         List of Block Kit blocks
     """
+    from datetime import datetime
+
+    # Default to today if not provided
+    if not post_date:
+        post_date = datetime.utcnow().date().isoformat()
+
     blocks = []
 
     # Header text with optional @here mention
@@ -64,10 +71,10 @@ def build_standup_prompt_blocks(mention_here: bool = False) -> List[Dict[str, An
     # Instructions
     blocks.append(build_text_block("Click the button below to submit your standup update."))
 
-    # Submit button
+    # Submit button with post_date in value
     blocks.append(
         build_actions_block([
-            build_button("Submit Update", "submit_standup", style="primary")
+            build_button("Submit Update", "submit_standup", value=post_date, style="primary")
         ])
     )
 

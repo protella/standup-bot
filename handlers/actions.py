@@ -108,7 +108,22 @@ def handle_submit_standup_button(ack, body, client):
     message_ts = body["container"]["message_ts"]
     trigger_id = body["trigger_id"]
 
+    # Extract post_date from button value
+    post_date = body["actions"][0].get("value")
+
     try:
+        from datetime import datetime
+
+        # Verify button is from today
+        today = datetime.utcnow().date().isoformat()
+        if post_date and post_date != today:
+            client.chat_postEphemeral(
+                channel=channel_id,
+                user=user_id,
+                text="⚠️ This standup is from a previous day. Please use today's standup prompt to submit your update."
+            )
+            return
+
         # Need to find which schedule this standup belongs to
         # For now, get the most recent active schedule in this channel
         from models.database import get_db_session
@@ -153,6 +168,15 @@ def handle_submit_standup_button(ack, body, client):
         logger.info(f"Opened standup submission modal for user {user_id}")
 
     except Exception as e:
+        from slack_sdk.errors import SlackApiError
+
+        # Handle Slack API errors gracefully
+        if isinstance(e, SlackApiError):
+            error_code = e.response.get("error", "unknown")
+            if error_code in ["channel_not_found", "not_in_channel", "missing_scope"]:
+                logger.warning(f"Slack API error in submit standup button: {error_code} (user: {user_id})")
+                return
+
         logger.error(f"Error handling submit standup button: {e}", exc_info=True)
         try:
             client.chat_postEphemeral(
@@ -187,6 +211,15 @@ def handle_create_schedule_button(ack, body, client):
         logger.info("Opened schedule creation modal")
 
     except Exception as e:
+        from slack_sdk.errors import SlackApiError
+
+        # Handle Slack API errors gracefully
+        if isinstance(e, SlackApiError):
+            error_code = e.response.get("error", "unknown")
+            if error_code in ["channel_not_found", "not_in_channel", "missing_scope"]:
+                logger.warning(f"Slack API error in create schedule button: {error_code}")
+                return
+
         logger.error(f"Error handling create schedule button: {e}", exc_info=True)
 
 
@@ -237,6 +270,15 @@ def handle_edit_schedule_button(ack, body, client):
         logger.info(f"Pushed edit modal for schedule {schedule_id}")
 
     except Exception as e:
+        from slack_sdk.errors import SlackApiError
+
+        # Handle Slack API errors gracefully
+        if isinstance(e, SlackApiError):
+            error_code = e.response.get("error", "unknown")
+            if error_code in ["channel_not_found", "not_in_channel", "missing_scope"]:
+                logger.warning(f"Slack API error in edit schedule button: {error_code}")
+                return
+
         logger.error(f"Error handling edit schedule button: {e}", exc_info=True)
 
 
@@ -298,6 +340,15 @@ def handle_toggle_schedule_button(ack, body, client):
         logger.info(f"Toggled schedule {schedule_id} to {status}")
 
     except Exception as e:
+        from slack_sdk.errors import SlackApiError
+
+        # Handle Slack API errors gracefully
+        if isinstance(e, SlackApiError):
+            error_code = e.response.get("error", "unknown")
+            if error_code in ["channel_not_found", "not_in_channel", "missing_scope"]:
+                logger.warning(f"Slack API error in toggle schedule button: {error_code}")
+                return
+
         logger.error(f"Error toggling schedule: {e}", exc_info=True)
 
 
@@ -372,6 +423,15 @@ def handle_delete_schedule_button(ack, body, client):
         logger.info(f"Deleted schedule {schedule_id}")
 
     except Exception as e:
+        from slack_sdk.errors import SlackApiError
+
+        # Handle Slack API errors gracefully
+        if isinstance(e, SlackApiError):
+            error_code = e.response.get("error", "unknown")
+            if error_code in ["channel_not_found", "not_in_channel", "missing_scope"]:
+                logger.warning(f"Slack API error in delete schedule button: {error_code}")
+                return
+
         logger.error(f"Error deleting schedule: {e}", exc_info=True)
 
 
@@ -418,4 +478,13 @@ def handle_delete_pto_button(ack, body, client):
         logger.info(f"Deleted PTO entry {pto_id}")
 
     except Exception as e:
+        from slack_sdk.errors import SlackApiError
+
+        # Handle Slack API errors gracefully
+        if isinstance(e, SlackApiError):
+            error_code = e.response.get("error", "unknown")
+            if error_code in ["channel_not_found", "not_in_channel", "missing_scope"]:
+                logger.warning(f"Slack API error in delete PTO button: {error_code}")
+                return
+
         logger.error(f"Error deleting PTO: {e}", exc_info=True)
