@@ -1,8 +1,41 @@
 """
 Modal builders for Slack Block Kit modals.
 """
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from utils.timezone import get_all_timezones
+
+
+def _convert_24h_to_12h(time_24h: str) -> Tuple[str, str, str]:
+    """
+    Convert 24-hour time to 12-hour format with AM/PM.
+
+    Args:
+        time_24h: Time in HH:MM format (24-hour)
+
+    Returns:
+        Tuple of (hour_12, minute, am_pm)
+
+    Example:
+        "09:00" -> ("9", "00", "AM")
+        "13:30" -> ("1", "30", "PM")
+        "00:15" -> ("12", "15", "AM")
+    """
+    hour_24, minute = map(int, time_24h.split(":"))
+
+    if hour_24 == 0:
+        hour_12 = 12
+        am_pm = "AM"
+    elif hour_24 < 12:
+        hour_12 = hour_24
+        am_pm = "AM"
+    elif hour_24 == 12:
+        hour_12 = 12
+        am_pm = "PM"
+    else:
+        hour_12 = hour_24 - 12
+        am_pm = "PM"
+
+    return (str(hour_12), f"{minute:02d}", am_pm)
 
 
 def build_standup_schedule_modal(
@@ -21,7 +54,9 @@ def build_standup_schedule_modal(
     title = "Edit Standup Schedule" if is_edit else "Create Standup Schedule"
 
     # Default values
-    default_time = schedule_data.get("schedule_time", "09:00") if schedule_data else "09:00"
+    default_name = schedule_data.get("name", "") if schedule_data else ""
+    default_time_24h = schedule_data.get("schedule_time", "09:00") if schedule_data else "09:00"
+    default_hour, default_minute, default_ampm = _convert_24h_to_12h(default_time_24h)
     default_timezone = schedule_data.get("timezone", "America/New_York") if schedule_data else "America/New_York"
     default_days = schedule_data.get("active_days", [0, 1, 2, 3, 4]) if schedule_data else [0, 1, 2, 3, 4]
     default_location = schedule_data.get("post_location", "channel") if schedule_data else "channel"
@@ -76,14 +111,73 @@ def build_standup_schedule_modal(
         "blocks": [
             {
                 "type": "input",
-                "block_id": "schedule_time",
-                "label": {"type": "plain_text", "text": "Standup Time"},
+                "block_id": "schedule_name",
+                "label": {"type": "plain_text", "text": "Schedule Name"},
                 "element": {
                     "type": "plain_text_input",
-                    "action_id": "time_input",
-                    "placeholder": {"type": "plain_text", "text": "HH:MM (24-hour format)"},
-                    "initial_value": default_time
+                    "action_id": "name_input",
+                    "placeholder": {"type": "plain_text", "text": "e.g., Daily Engineering Standup"},
+                    "initial_value": default_name
                 }
+            },
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": "*Standup Time*"}
+            },
+            {
+                "type": "actions",
+                "block_id": "schedule_time",
+                "elements": [
+                    {
+                        "type": "static_select",
+                        "action_id": "hour_select",
+                        "placeholder": {"type": "plain_text", "text": "Hr"},
+                        "options": [
+                            {"text": {"type": "plain_text", "text": "12"}, "value": "12"},
+                            {"text": {"type": "plain_text", "text": "1"}, "value": "1"},
+                            {"text": {"type": "plain_text", "text": "2"}, "value": "2"},
+                            {"text": {"type": "plain_text", "text": "3"}, "value": "3"},
+                            {"text": {"type": "plain_text", "text": "4"}, "value": "4"},
+                            {"text": {"type": "plain_text", "text": "5"}, "value": "5"},
+                            {"text": {"type": "plain_text", "text": "6"}, "value": "6"},
+                            {"text": {"type": "plain_text", "text": "7"}, "value": "7"},
+                            {"text": {"type": "plain_text", "text": "8"}, "value": "8"},
+                            {"text": {"type": "plain_text", "text": "9"}, "value": "9"},
+                            {"text": {"type": "plain_text", "text": "10"}, "value": "10"},
+                            {"text": {"type": "plain_text", "text": "11"}, "value": "11"}
+                        ],
+                        "initial_option": {
+                            "text": {"type": "plain_text", "text": default_hour},
+                            "value": default_hour
+                        }
+                    },
+                    {
+                        "type": "static_select",
+                        "action_id": "minute_select",
+                        "placeholder": {"type": "plain_text", "text": "Mn"},
+                        "options": [
+                            {"text": {"type": "plain_text", "text": f"{i:02d}"}, "value": f"{i:02d}"}
+                            for i in range(60)
+                        ],
+                        "initial_option": {
+                            "text": {"type": "plain_text", "text": default_minute},
+                            "value": default_minute
+                        }
+                    },
+                    {
+                        "type": "static_select",
+                        "action_id": "ampm_select",
+                        "placeholder": {"type": "plain_text", "text": " "},
+                        "options": [
+                            {"text": {"type": "plain_text", "text": "AM"}, "value": "AM"},
+                            {"text": {"type": "plain_text", "text": "PM"}, "value": "PM"}
+                        ],
+                        "initial_option": {
+                            "text": {"type": "plain_text", "text": default_ampm},
+                            "value": default_ampm
+                        }
+                    }
+                ]
             },
             {
                 "type": "input",
@@ -167,7 +261,7 @@ def build_standup_schedule_modal(
 
     # Add initial_options for mention_here checkbox if default is True
     if default_mention:
-        modal["blocks"][4]["element"]["initial_options"] = [
+        modal["blocks"][6]["element"]["initial_options"] = [
             {
                 "text": {"type": "plain_text", "text": "Mention @here when posting standup prompt"},
                 "value": "yes"
@@ -185,7 +279,9 @@ def build_standup_submission_modal(
     schedule_id: int,
     questions: List[str],
     channel_id: str,
-    message_ts: Optional[str] = None
+    message_ts: Optional[str] = None,
+    existing_answers: Optional[Dict[str, str]] = None,
+    response_id: Optional[int] = None
 ) -> Dict[str, Any]:
     """
     Build modal for submitting standup updates.
@@ -195,24 +291,33 @@ def build_standup_submission_modal(
         questions: List of question strings
         channel_id: Channel ID where standup was posted
         message_ts: Optional message timestamp for threading
+        existing_answers: Optional dict of existing answers to pre-fill
+        response_id: Optional response ID if updating existing submission
 
     Returns:
         Modal view dict
     """
+    is_edit = existing_answers is not None
     blocks = []
 
     # Add input block for each question
     for idx, question in enumerate(questions):
+        element = {
+            "type": "plain_text_input",
+            "action_id": f"answer_{idx}",
+            "multiline": True,
+            "placeholder": {"type": "plain_text", "text": "Your answer..."}
+        }
+
+        # Pre-fill if editing
+        if is_edit and question in existing_answers:
+            element["initial_value"] = existing_answers[question]
+
         blocks.append({
             "type": "input",
             "block_id": f"question_{idx}",
             "label": {"type": "plain_text", "text": question},
-            "element": {
-                "type": "plain_text_input",
-                "action_id": f"answer_{idx}",
-                "multiline": True,
-                "placeholder": {"type": "plain_text", "text": "Your answer..."}
-            }
+            "element": element
         })
 
     # Store metadata as JSON
@@ -221,14 +326,15 @@ def build_standup_submission_modal(
         "schedule_id": schedule_id,
         "channel_id": channel_id,
         "message_ts": message_ts,
-        "questions": questions
+        "questions": questions,
+        "response_id": response_id  # Include response_id for updates
     }
 
     modal = {
         "type": "modal",
         "callback_id": "standup_submission",
-        "title": {"type": "plain_text", "text": "Submit Standup Update"},
-        "submit": {"type": "plain_text", "text": "Submit"},
+        "title": {"type": "plain_text", "text": "Update Standup" if is_edit else "Submit Standup"},
+        "submit": {"type": "plain_text", "text": "Update" if is_edit else "Submit"},
         "close": {"type": "plain_text", "text": "Cancel"},
         "private_metadata": json.dumps(metadata),
         "blocks": blocks

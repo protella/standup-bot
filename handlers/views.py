@@ -27,7 +27,20 @@ def handle_standup_schedule_submission(ack, body, client, view):
 
     try:
         # Extract form data
-        schedule_time = values["schedule_time"]["time_input"]["value"]
+        schedule_name = values["schedule_name"]["name_input"]["value"]
+
+        # Parse time from three dropdowns in the actions block
+        hour_12 = int(values["schedule_time"]["hour_select"]["selected_option"]["value"])
+        minute = values["schedule_time"]["minute_select"]["selected_option"]["value"]
+        am_pm = values["schedule_time"]["ampm_select"]["selected_option"]["value"]
+
+        # Convert 12-hour to 24-hour format
+        if am_pm == "AM":
+            hour_24 = 0 if hour_12 == 12 else hour_12
+        else:  # PM
+            hour_24 = 12 if hour_12 == 12 else hour_12 + 12
+
+        schedule_time = f"{hour_24:02d}:{minute}"
         timezone = values["timezone"]["timezone_select"]["selected_option"]["value"]
 
         # Parse active days from checkboxes
@@ -45,6 +58,12 @@ def handle_standup_schedule_submission(ack, body, client, view):
         questions = [q.strip() for q in questions_text.split("\n") if q.strip()]
 
         # Validate
+        if not schedule_name:
+            ack(response_action="errors", errors={
+                "schedule_name": "Please provide a schedule name"
+            })
+            return
+
         if not questions:
             ack(response_action="errors", errors={
                 "questions": "Please provide at least one question"
@@ -62,6 +81,7 @@ def handle_standup_schedule_submission(ack, body, client, view):
 
         # Build schedule data
         schedule_data = {
+            "name": schedule_name,
             "schedule_time": schedule_time,
             "timezone": timezone,
             "active_days": active_days,
@@ -77,13 +97,97 @@ def handle_standup_schedule_submission(ack, body, client, view):
             schedule = standup_service.update_standup_schedule(schedule_id, schedule_data)
             channel_id = schedule.channel_id
 
-            # TODO: Update scheduler job
+            # Update scheduler job
+            from services.scheduler import add_standup_job
+            add_standup_job(
+                schedule_id=schedule.id,
+                schedule_time_utc=schedule.schedule_time,
+                active_days=schedule.active_days
+            )
+
+            # After editing, rebuild and return to management modal
+            from utils.timezone import convert_time_from_utc
+            schedules = standup_service.get_user_schedules(user_id, channel_id)
+
+            # Build management modal blocks
+            blocks = [
+                {
+                    "type": "header",
+                    "text": {"type": "plain_text", "text": "Your Standup Schedules"}
+                }
+            ]
+
+            for sched in schedules:
+                # Convert UTC time back to local time for display
+                local_time = convert_time_from_utc(sched.schedule_time, sched.timezone)
+
+                # Format days
+                day_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+                active_day_names = [day_names[d] for d in sorted(sched.active_days)]
+                days_str = ", ".join(active_day_names)
+
+                status_emoji = "✅" if sched.is_active else "⏸️"
+                status_text = "Active" if sched.is_active else "Paused"
+
+                blocks.append({
+                    "type": "section",
+                    "text": {
+                        "type": "mrkdwn",
+                        "text": f"{status_emoji} *{sched.name}*\n"
+                                f"Time: {local_time} {sched.timezone}\n"
+                                f"Days: {days_str}\n"
+                                f"Location: {sched.post_location.capitalize()}\n"
+                                f"Status: {status_text}"
+                    },
+                    "accessory": {
+                        "type": "button",
+                        "text": {"type": "plain_text", "text": "Edit"},
+                        "action_id": f"edit_schedule_{sched.id}",
+                        "value": str(sched.id)
+                    }
+                })
+
+                blocks.append({
+                    "type": "actions",
+                    "elements": [
+                        {
+                            "type": "button",
+                            "text": {"type": "plain_text", "text": "Pause" if sched.is_active else "Resume"},
+                            "action_id": f"toggle_schedule_{sched.id}",
+                            "value": str(sched.id)
+                        },
+                        {
+                            "type": "button",
+                            "text": {"type": "plain_text", "text": "Delete"},
+                            "action_id": f"delete_schedule_{sched.id}",
+                            "value": str(sched.id),
+                            "style": "danger"
+                        }
+                    ]
+                })
+                blocks.append({"type": "divider"})
+
+            # Add create new button
+            blocks.append({
+                "type": "actions",
+                "elements": [
+                    {
+                        "type": "button",
+                        "text": {"type": "plain_text", "text": "➕ Create New Schedule"},
+                        "action_id": "create_new_schedule",
+                        "style": "primary"
+                    }
+                ]
+            })
+
+            # Clear all modals (closes both edit modal and management modal)
+            ack(response_action="clear")
 
             # Send confirmation
             client.chat_postEphemeral(
                 channel=channel_id,
                 user=user_id,
-                text=f"✅ Standup schedule updated successfully!"
+                text=f"✅ Standup schedule updated successfully! Run `/standup` to view your schedules."
             )
         else:
             # Creating new schedule
@@ -94,7 +198,35 @@ def handle_standup_schedule_submission(ack, body, client, view):
                 schedule_data=schedule_data
             )
 
-            # TODO: Add scheduler job
+            # Add scheduler job
+            from services.scheduler import add_standup_job
+            add_standup_job(
+                schedule_id=schedule.id,
+                schedule_time_utc=schedule.schedule_time,
+                active_days=schedule.active_days
+            )
+
+            # Check if there's a root view (management modal) - if so, update it
+            if body.get("view", {}).get("root_view_id"):
+                # Creation modal was pushed on top of management modal
+                # Rebuild management modal with new schedule included
+                from utils.timezone import convert_time_from_utc
+                from handlers.actions import _build_management_modal_blocks
+
+                schedules = standup_service.get_user_schedules(user_id, channel_id)
+                blocks = _build_management_modal_blocks(schedules)
+
+                # Acknowledge with updated management modal
+                ack(response_action="update", view={
+                    "type": "modal",
+                    "title": {"type": "plain_text", "text": "Manage Standups"},
+                    "close": {"type": "plain_text", "text": "Close"},
+                    "blocks": blocks,
+                    "private_metadata": channel_id
+                })
+            else:
+                # No parent modal, just close
+                ack()
 
             # Send confirmation
             client.chat_postEphemeral(
@@ -147,6 +279,7 @@ def handle_standup_submission(ack, body, client, view):
         channel_id = metadata["channel_id"]
         message_ts = metadata.get("message_ts")
         questions = metadata["questions"]
+        response_id = metadata.get("response_id")  # Will be None for new submissions
 
         # Parse answers
         values = view["state"]["values"]
@@ -156,18 +289,21 @@ def handle_standup_submission(ack, body, client, view):
             answer = values[f"question_{idx}"][f"answer_{idx}"]["value"]
             answers[question] = answer
 
-        # Save response to database
+        # Save or update response in database
         standup_service.save_standup_response(
             schedule_id=schedule_id,
             user_id=user_id,
             channel_id=channel_id,
             answers=answers,
-            thread_ts=message_ts
+            thread_ts=message_ts,
+            response_id=response_id  # Pass response_id for updates
         )
 
         # Post formatted response to channel
-        blocks = build_standup_response_blocks(user_id, answers)
+        is_edit = response_id is not None
+        blocks = build_standup_response_blocks(user_id, answers, is_edit=is_edit)
 
+        action_text = "updated" if is_edit else "submitted"
         client.chat_postMessage(
             channel=channel_id,
             blocks=blocks,
@@ -175,7 +311,7 @@ def handle_standup_submission(ack, body, client, view):
             thread_ts=message_ts  # Thread if message_ts provided
         )
 
-        logger.info(f"Standup response posted for user {user_id} in channel {channel_id}")
+        logger.info(f"Standup response {action_text} for user {user_id} in channel {channel_id}")
 
     except Exception as e:
         logger.error(f"Error handling standup submission: {e}", exc_info=True)

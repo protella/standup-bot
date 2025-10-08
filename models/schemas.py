@@ -14,6 +14,7 @@ class StandupSchedule(Base):
     __tablename__ = "standup_schedules"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String, nullable=False)  # User-defined schedule name/label
     channel_id = Column(String, nullable=False, index=True)
     creator_user_id = Column(String, nullable=False, index=True)
     schedule_time = Column(String, nullable=False)  # Time in UTC (HH:MM format)

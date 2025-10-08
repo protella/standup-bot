@@ -74,21 +74,23 @@ def build_standup_prompt_blocks(mention_here: bool = False) -> List[Dict[str, An
     return blocks
 
 
-def build_standup_response_blocks(user_id: str, answers: Dict[str, str]) -> List[Dict[str, Any]]:
+def build_standup_response_blocks(user_id: str, answers: Dict[str, str], is_edit: bool = False) -> List[Dict[str, Any]]:
     """
     Build blocks for displaying a user's standup response.
 
     Args:
         user_id: Slack user ID
         answers: Dict mapping questions to answers
+        is_edit: Whether this is an edit of an existing response
 
     Returns:
         List of Block Kit blocks
     """
     blocks = []
 
-    # Header
-    blocks.append(build_text_block(f"📊 *Standup Update* - <@{user_id}>"))
+    # Header with edit indicator
+    edit_indicator = " _(edited)_" if is_edit else ""
+    blocks.append(build_text_block(f"📊 *Standup Update* - <@{user_id}>{edit_indicator}"))
     blocks.append(build_divider())
 
     # Questions and answers

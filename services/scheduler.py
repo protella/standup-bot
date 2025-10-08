@@ -2,13 +2,27 @@
 Scheduler service for managing recurring tasks.
 """
 import logging
+from datetime import date
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
+import config
+from services import standup as standup_service
+from services import pto as pto_service
+from utils.blocks import build_standup_prompt_blocks, build_pto_announcement_blocks
 
 logger = logging.getLogger(__name__)
 
 # Global scheduler instance
 scheduler = None
+
+# Global slack client (will be set by app.py)
+slack_client = None
+
+
+def set_slack_client(client):
+    """Set the Slack client for posting messages."""
+    global slack_client
+    slack_client = client
 
 
 def init_scheduler():
@@ -19,14 +33,31 @@ def init_scheduler():
 
     if scheduler is not None:
         logger.warning("Scheduler already initialized")
-        return
+        return scheduler
 
     scheduler = BackgroundScheduler()
     scheduler.start()
     logger.info("Scheduler started successfully")
 
-    # TODO: Load all active standup schedules from database and add jobs
-    # TODO: Add daily PTO announcement job
+    # Load all active standup schedules from database and add jobs
+    try:
+        schedules = standup_service.get_all_active_schedules()
+        for schedule in schedules:
+            add_standup_job(
+                schedule_id=schedule.id,
+                schedule_time_utc=schedule.schedule_time,
+                active_days=schedule.active_days
+            )
+        logger.info(f"Loaded {len(schedules)} active standup schedules")
+    except Exception as e:
+        logger.error(f"Error loading standup schedules: {e}", exc_info=True)
+
+    # Add daily PTO announcement job
+    try:
+        add_daily_pto_job()
+        logger.info("Added daily PTO announcement job")
+    except Exception as e:
+        logger.error(f"Error adding PTO job: {e}", exc_info=True)
 
     return scheduler
 
@@ -42,7 +73,7 @@ def stop_scheduler():
         logger.info("Scheduler stopped")
 
 
-def add_standup_job(schedule_id, schedule_time_utc, active_days, callback):
+def add_standup_job(schedule_id, schedule_time_utc, active_days):
     """
     Add a recurring standup job to the scheduler.
 
@@ -50,17 +81,45 @@ def add_standup_job(schedule_id, schedule_time_utc, active_days, callback):
         schedule_id: Unique schedule ID
         schedule_time_utc: Time in UTC (HH:MM format)
         active_days: List of weekday integers [0-6], 0=Monday
-        callback: Function to call when job triggers
 
     Returns:
         Job ID
     """
-    logger.info(f"add_standup_job called - not yet implemented")
-    # TODO: Parse time
-    # TODO: Build cron trigger with day_of_week filter
-    # TODO: Add job to scheduler
-    # TODO: Return job ID
-    pass
+    global scheduler
+
+    if scheduler is None:
+        logger.error("Scheduler not initialized")
+        return None
+
+    # Parse time
+    hour, minute = map(int, schedule_time_utc.split(":"))
+
+    # Convert day numbers to cron format (0=Mon in our system, 0=Mon in APScheduler)
+    # APScheduler uses 0=Monday, 6=Sunday which matches our system
+    day_of_week = ",".join(map(str, sorted(active_days)))
+
+    # Create cron trigger
+    trigger = CronTrigger(
+        day_of_week=day_of_week,
+        hour=hour,
+        minute=minute,
+        timezone="UTC"
+    )
+
+    # Add job
+    job_id = f"standup_{schedule_id}"
+    job = scheduler.add_job(
+        trigger_standup_prompt,
+        trigger=trigger,
+        args=[schedule_id],
+        id=job_id,
+        replace_existing=True
+    )
+
+    logger.info(f"Added standup job {job_id} for {schedule_time_utc} UTC on days {day_of_week}")
+    logger.info(f"Job next run time: {job.next_run_time}")
+    logger.info(f"Total scheduler jobs: {len(scheduler.get_jobs())}")
+    return job_id
 
 
 def remove_standup_job(schedule_id):
@@ -70,23 +129,50 @@ def remove_standup_job(schedule_id):
     Args:
         schedule_id: Schedule ID to remove
     """
-    logger.info(f"remove_standup_job called - not yet implemented")
-    # TODO: Remove job by ID
-    pass
+    global scheduler
+
+    if scheduler is None:
+        logger.warning("Scheduler not initialized")
+        return
+
+    job_id = f"standup_{schedule_id}"
+
+    try:
+        scheduler.remove_job(job_id)
+        logger.info(f"Removed standup job {job_id}")
+    except Exception as e:
+        logger.warning(f"Could not remove job {job_id}: {e}")
 
 
-def add_daily_pto_job(callback):
+def add_daily_pto_job():
     """
     Add daily PTO announcement job to the scheduler.
-
-    Args:
-        callback: Function to call daily at WORKDAY_START_TIME
     """
-    logger.info(f"add_daily_pto_job called - not yet implemented")
-    # TODO: Parse WORKDAY_START_TIME from config
-    # TODO: Create daily trigger at that time
-    # TODO: Add job to scheduler
-    pass
+    global scheduler
+
+    if scheduler is None:
+        logger.error("Scheduler not initialized")
+        return
+
+    # Parse WORKDAY_START_TIME
+    hour, minute = map(int, config.WORKDAY_START_TIME.split(":"))
+
+    # Create daily trigger
+    trigger = CronTrigger(
+        hour=hour,
+        minute=minute,
+        timezone=config.DEFAULT_TIMEZONE
+    )
+
+    # Add job
+    scheduler.add_job(
+        trigger_daily_pto_announcement,
+        trigger=trigger,
+        id="daily_pto_announcement",
+        replace_existing=True
+    )
+
+    logger.info(f"Added daily PTO announcement job at {config.WORKDAY_START_TIME} {config.DEFAULT_TIMEZONE}")
 
 
 def trigger_standup_prompt(schedule_id):
@@ -97,12 +183,42 @@ def trigger_standup_prompt(schedule_id):
     Args:
         schedule_id: Schedule database ID
     """
-    logger.info(f"Standup triggered for schedule {schedule_id}")
-    # TODO: Load schedule from database
-    # TODO: Build standup prompt blocks
-    # TODO: Post to channel or create thread
-    # TODO: Store message_ts for threading
-    pass
+    global slack_client
+
+    logger.info(f"=== STANDUP JOB TRIGGERED === Schedule ID: {schedule_id}")
+    logger.info(f"Slack client available: {slack_client is not None}")
+
+    if slack_client is None:
+        logger.error("Slack client not set")
+        return
+
+    try:
+        # Load schedule from database
+        schedule = standup_service.get_schedule_by_id(schedule_id)
+
+        if not schedule or not schedule.is_active:
+            logger.warning(f"Schedule {schedule_id} not found or inactive")
+            return
+
+        # Build standup prompt blocks
+        blocks = build_standup_prompt_blocks(mention_here=schedule.mention_here)
+
+        # Post to channel
+        response = slack_client.chat_postMessage(
+            channel=schedule.channel_id,
+            blocks=blocks,
+            text="Daily Standup Time!"
+        )
+
+        message_ts = response["ts"]
+
+        # If threading, we could store message_ts in schedule for future reference
+        # For now, users can submit from any standup prompt in the channel
+
+        logger.info(f"Posted standup prompt for schedule {schedule_id} in channel {schedule.channel_id}")
+
+    except Exception as e:
+        logger.error(f"Error triggering standup for schedule {schedule_id}: {e}", exc_info=True)
 
 
 def trigger_daily_pto_announcement():
@@ -110,9 +226,40 @@ def trigger_daily_pto_announcement():
     Callback function for daily PTO announcements.
     Posts PTO announcements to all configured channels.
     """
+    global slack_client
+
     logger.info("Daily PTO announcement triggered")
-    # TODO: Get today's date
-    # TODO: Query PTO entries for today
-    # TODO: Group by channel
-    # TODO: Post announcement to each channel
-    pass
+
+    if slack_client is None:
+        logger.error("Slack client not set")
+        return
+
+    try:
+        # Get today's date
+        today = date.today()
+
+        # Get PTO entries for today grouped by channel
+        channel_users = pto_service.get_pto_for_date(today)
+
+        if not channel_users:
+            logger.info("No PTO entries for today")
+            return
+
+        # Post announcement to each channel
+        for channel_id, users in channel_users.items():
+            try:
+                blocks = build_pto_announcement_blocks(users)
+
+                slack_client.chat_postMessage(
+                    channel=channel_id,
+                    blocks=blocks,
+                    text="Out of Office Today"
+                )
+
+                logger.info(f"Posted PTO announcement to channel {channel_id} ({len(users)} users out)")
+
+            except Exception as e:
+                logger.error(f"Error posting PTO announcement to {channel_id}: {e}", exc_info=True)
+
+    except Exception as e:
+        logger.error(f"Error in daily PTO announcement: {e}", exc_info=True)

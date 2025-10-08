@@ -11,28 +11,25 @@ def get_all_timezones() -> List[str]:
     Get list of all common timezones.
     Returns a filtered list of practical timezones.
     """
-    # Filter to common US and major world timezones
+    # Use canonical timezone names (America/* format, not US/*)
     common_timezones = [
-        "US/Eastern",
-        "US/Central",
-        "US/Mountain",
-        "US/Pacific",
-        "US/Alaska",
-        "US/Hawaii",
-        "America/New_York",
-        "America/Chicago",
-        "America/Denver",
-        "America/Los_Angeles",
-        "America/Anchorage",
-        "America/Phoenix",
-        "Europe/London",
-        "Europe/Paris",
-        "Europe/Berlin",
-        "Asia/Tokyo",
-        "Asia/Shanghai",
-        "Asia/Dubai",
-        "Australia/Sydney",
-        "Pacific/Auckland",
+        "America/New_York",      # US Eastern
+        "America/Chicago",       # US Central
+        "America/Denver",        # US Mountain
+        "America/Phoenix",       # US Arizona (no DST)
+        "America/Los_Angeles",   # US Pacific
+        "America/Anchorage",     # US Alaska
+        "America/Adak",          # US Hawaii-Aleutian
+        "Pacific/Honolulu",      # US Hawaii
+        "Europe/London",         # UK
+        "Europe/Paris",          # France
+        "Europe/Berlin",         # Germany
+        "Europe/Kyiv",           # Ukraine
+        "Asia/Tokyo",            # Japan
+        "Asia/Shanghai",         # China
+        "Asia/Dubai",            # UAE
+        "Australia/Sydney",      # Australia
+        "Pacific/Auckland",      # New Zealand
         "UTC"
     ]
     return sorted(common_timezones)

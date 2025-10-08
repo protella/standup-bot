@@ -18,6 +18,7 @@ def create_standup_schedule(channel_id, creator_user_id, schedule_data):
         channel_id: Slack channel ID
         creator_user_id: Slack user ID of creator
         schedule_data: Dict with schedule configuration
+            - name: Schedule name/label
             - schedule_time: Time in local timezone (HH:MM)
             - timezone: Timezone string
             - active_days: List of day integers [0-6]
@@ -39,6 +40,7 @@ def create_standup_schedule(channel_id, creator_user_id, schedule_data):
 
     with get_db_session() as session:
         schedule = StandupSchedule(
+            name=schedule_data["name"],
             channel_id=channel_id,
             creator_user_id=creator_user_id,
             schedule_time=utc_time,
@@ -52,6 +54,9 @@ def create_standup_schedule(channel_id, creator_user_id, schedule_data):
         session.add(schedule)
         session.flush()
         schedule_id = schedule.id
+
+        # Expunge to detach from session before closing
+        session.expunge(schedule)
 
     logger.info(f"Created standup schedule {schedule_id} for channel {channel_id}")
     return schedule
@@ -131,6 +136,7 @@ def update_standup_schedule(schedule_id, schedule_data):
         if not schedule:
             raise ValueError(f"Schedule {schedule_id} not found")
 
+        schedule.name = schedule_data["name"]
         schedule.schedule_time = utc_time
         schedule.timezone = schedule_data["timezone"]
         schedule.active_days = schedule_data["active_days"]
@@ -199,9 +205,39 @@ def delete_standup_schedule(schedule_id):
     return True
 
 
-def save_standup_response(schedule_id, user_id, channel_id, answers, thread_ts=None):
+def get_user_response_today(schedule_id, user_id):
     """
-    Save a user's standup response.
+    Get user's standup response for today if it exists.
+
+    Args:
+        schedule_id: Schedule database ID
+        user_id: Slack user ID
+
+    Returns:
+        StandupResponse instance or None
+    """
+    from datetime import datetime, time
+
+    with get_db_session() as session:
+        # Get start and end of today in UTC
+        today_start = datetime.combine(datetime.utcnow().date(), time.min)
+        today_end = datetime.combine(datetime.utcnow().date(), time.max)
+
+        response = session.query(StandupResponse).filter(
+            StandupResponse.schedule_id == schedule_id,
+            StandupResponse.user_id == user_id,
+            StandupResponse.submitted_at >= today_start,
+            StandupResponse.submitted_at <= today_end
+        ).order_by(StandupResponse.submitted_at.desc()).first()
+
+        if response:
+            session.expunge(response)
+        return response
+
+
+def save_standup_response(schedule_id, user_id, channel_id, answers, thread_ts=None, response_id=None):
+    """
+    Save or update a user's standup response.
 
     Args:
         schedule_id: Schedule database ID
@@ -209,11 +245,27 @@ def save_standup_response(schedule_id, user_id, channel_id, answers, thread_ts=N
         channel_id: Slack channel ID
         answers: Dict mapping questions to answers
         thread_ts: Optional thread timestamp
+        response_id: Optional existing response ID to update
 
     Returns:
         StandupResponse instance
     """
     with get_db_session() as session:
+        if response_id:
+            # Update existing response
+            response = session.query(StandupResponse).filter(
+                StandupResponse.id == response_id
+            ).first()
+
+            if response:
+                response.answers = answers
+                response.submitted_at = datetime.utcnow()
+                session.flush()
+                session.expunge(response)
+                logger.info(f"Updated standup response {response_id} for user {user_id}")
+                return response
+
+        # Create new response
         response = StandupResponse(
             schedule_id=schedule_id,
             user_id=user_id,
@@ -224,6 +276,7 @@ def save_standup_response(schedule_id, user_id, channel_id, answers, thread_ts=N
         session.add(response)
         session.flush()
         response_id = response.id
+        session.expunge(response)
 
     logger.info(f"Saved standup response {response_id} for user {user_id}")
     return response

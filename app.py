@@ -33,6 +33,12 @@ logger.info("Database initialized successfully")
 # Initialize Slack Bolt app (Socket Mode)
 slack_app = App(token=config.SLACK_BOT_TOKEN)
 
+# Initialize and start scheduler
+from services import scheduler as scheduler_service
+scheduler_service.set_slack_client(slack_app.client)
+scheduler_service.init_scheduler()
+logger.info("Scheduler initialized and jobs loaded")
+
 
 # Register slash command handlers
 @slack_app.command("/standup")
@@ -106,10 +112,30 @@ def handle_delete_pto(ack, body, client):
     actions.handle_delete_pto_button(ack, body, client)
 
 
+# Time control action handlers (just acknowledge, no action needed)
+@slack_app.action("hour_select")
+def handle_hour_select(ack):
+    """Handle hour dropdown selection."""
+    ack()
+
+
+@slack_app.action("minute_select")
+def handle_minute_select(ack):
+    """Handle minute dropdown selection."""
+    ack()
+
+
+@slack_app.action("ampm_select")
+def handle_ampm_select(ack):
+    """Handle AM/PM dropdown selection."""
+    ack()
+
+
 # Cleanup on shutdown
 def cleanup():
     """Cleanup on shutdown."""
     logger.info("Shutting down...")
+    scheduler_service.stop_scheduler()
     close_db()
 
 

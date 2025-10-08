@@ -20,8 +20,14 @@ def handle_standup(ack, command, client):
         command: Command payload from Slack
         client: Slack client instance
     """
+    import time
+    start_time = time.time()
+
     # Acknowledge the command immediately
     ack()
+
+    ack_time = time.time()
+    logger.info(f"ACK took {ack_time - start_time:.3f}s")
 
     user_id = command["user_id"]
     channel_id = command["channel_id"]
@@ -31,7 +37,10 @@ def handle_standup(ack, command, client):
 
     try:
         # Get user's existing schedules in this channel
+        query_start = time.time()
         schedules = standup_service.get_user_schedules(user_id, channel_id)
+        query_time = time.time()
+        logger.info(f"Query took {query_time - query_start:.3f}s")
 
         if schedules:
             # Show management modal with existing schedules
@@ -58,7 +67,7 @@ def handle_standup(ack, command, client):
                     "type": "section",
                     "text": {
                         "type": "mrkdwn",
-                        "text": f"{status_emoji} *Schedule #{schedule.id}*\n"
+                        "text": f"{status_emoji} *{schedule.name}*\n"
                                 f"Time: {local_time} {schedule.timezone}\n"
                                 f"Days: {days_str}\n"
                                 f"Location: {schedule.post_location.capitalize()}\n"
@@ -106,6 +115,9 @@ def handle_standup(ack, command, client):
             })
 
             # Open modal with schedule list
+            modal_start = time.time()
+            logger.info(f"Total time before views_open: {modal_start - start_time:.3f}s")
+
             client.views_open(
                 trigger_id=trigger_id,
                 view={
@@ -116,6 +128,9 @@ def handle_standup(ack, command, client):
                     "private_metadata": channel_id  # Store for button handlers
                 }
             )
+
+            modal_end = time.time()
+            logger.info(f"views_open took {modal_end - modal_start:.3f}s")
         else:
             # No schedules, show creation modal directly
             modal = build_standup_schedule_modal()
@@ -152,28 +167,43 @@ def handle_pto(ack, command, client):
 
     user_id = command["user_id"]
     channel_id = command["channel_id"]
+    trigger_id = command["trigger_id"]
 
     logger.info(f"User {user_id} invoked /pto in channel {channel_id}")
 
-    # TODO: Query database for user's PTO entries
-    # TODO: Build modal with PTO form and existing entries
-    # TODO: Open modal
-
-    # Temporary response
     try:
-        client.chat_postEphemeral(
-            channel=channel_id,
-            user=user_id,
-            text="🏖️ PTO management coming soon! (Command received successfully)",
-            blocks=[
-                {
-                    "type": "section",
-                    "text": {
-                        "type": "mrkdwn",
-                        "text": "🏖️ *PTO Management*\n\nThis feature is under development. You'll be able to:\n• Schedule PTO/out-of-office days\n• Select which channels to announce in\n• View and delete your PTO entries"
-                    }
-                }
-            ]
+        # Get user's existing PTO entries
+        from services import pto as pto_service
+        from utils.modals import build_pto_modal
+
+        pto_entries = pto_service.get_user_pto_entries(user_id)
+
+        # Format entries for display
+        formatted_entries = []
+        for entry in pto_entries:
+            formatted_entries.append({
+                "id": entry.id,
+                "start_date": entry.start_date,
+                "end_date": entry.end_date,
+                "note": entry.note,
+                "announcement_channels": entry.announcement_channels
+            })
+
+        # Build and open PTO modal
+        modal = build_pto_modal(
+            existing_entries=formatted_entries,
+            default_channel_id=channel_id
         )
+
+        client.views_open(trigger_id=trigger_id, view=modal)
+
     except Exception as e:
-        logger.error(f"Error responding to /pto: {e}")
+        logger.error(f"Error handling /pto command: {e}", exc_info=True)
+        try:
+            client.chat_postEphemeral(
+                channel=channel_id,
+                user=user_id,
+                text=f"❌ Error: {str(e)}"
+            )
+        except:
+            pass

@@ -9,6 +9,89 @@ from utils.timezone import convert_time_from_utc
 logger = logging.getLogger(__name__)
 
 
+def _build_management_modal_blocks(schedules):
+    """
+    Helper function to build management modal blocks from schedules.
+
+    Args:
+        schedules: List of StandupSchedule instances
+
+    Returns:
+        List of Block Kit blocks
+    """
+    blocks = [
+        {
+            "type": "header",
+            "text": {"type": "plain_text", "text": "Your Standup Schedules"}
+        }
+    ]
+
+    for schedule in schedules:
+        # Convert UTC time back to local time for display
+        local_time = convert_time_from_utc(schedule.schedule_time, schedule.timezone)
+
+        # Format days
+        day_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        active_day_names = [day_names[d] for d in sorted(schedule.active_days)]
+        days_str = ", ".join(active_day_names)
+
+        status_emoji = "✅" if schedule.is_active else "⏸️"
+        status_text = "Active" if schedule.is_active else "Paused"
+
+        blocks.append({
+            "type": "section",
+            "text": {
+                "type": "mrkdwn",
+                "text": f"{status_emoji} *{schedule.name}*\n"
+                        f"Time: {local_time} {schedule.timezone}\n"
+                        f"Days: {days_str}\n"
+                        f"Location: {schedule.post_location.capitalize()}\n"
+                        f"Status: {status_text}"
+            },
+            "accessory": {
+                "type": "button",
+                "text": {"type": "plain_text", "text": "Edit"},
+                "action_id": f"edit_schedule_{schedule.id}",
+                "value": str(schedule.id)
+            }
+        })
+
+        blocks.append({
+            "type": "actions",
+            "elements": [
+                {
+                    "type": "button",
+                    "text": {"type": "plain_text", "text": "Pause" if schedule.is_active else "Resume"},
+                    "action_id": f"toggle_schedule_{schedule.id}",
+                    "value": str(schedule.id)
+                },
+                {
+                    "type": "button",
+                    "text": {"type": "plain_text", "text": "Delete"},
+                    "action_id": f"delete_schedule_{schedule.id}",
+                    "value": str(schedule.id),
+                    "style": "danger"
+                }
+            ]
+        })
+        blocks.append({"type": "divider"})
+
+    # Add create new button
+    blocks.append({
+        "type": "actions",
+        "elements": [
+            {
+                "type": "button",
+                "text": {"type": "plain_text", "text": "➕ Create New Schedule"},
+                "action_id": "create_new_schedule",
+                "style": "primary"
+            }
+        ]
+    })
+
+    return blocks
+
+
 def handle_submit_standup_button(ack, body, client):
     """
     Handle when user clicks 'Submit Update' button on standup prompt.
@@ -28,9 +111,6 @@ def handle_submit_standup_button(ack, body, client):
     try:
         # Need to find which schedule this standup belongs to
         # For now, get the most recent active schedule in this channel
-        # TODO: Store schedule_id in message metadata for better tracking
-
-        # Get all schedules for this channel
         from models.database import get_db_session
         from models.schemas import StandupSchedule
 
@@ -52,15 +132,20 @@ def handle_submit_standup_button(ack, body, client):
             questions = schedule.questions
             post_location = schedule.post_location
 
+        # Check if user already submitted today
+        existing_response = standup_service.get_user_response_today(schedule_id, user_id)
+
         # Determine thread_ts based on post_location
         thread_ts = message_ts if post_location == "thread" else None
 
-        # Open submission modal
+        # Open submission modal (pre-filled if editing)
         modal = build_standup_submission_modal(
             schedule_id=schedule_id,
             questions=questions,
             channel_id=channel_id,
-            message_ts=thread_ts
+            message_ts=thread_ts,
+            existing_answers=existing_response.answers if existing_response else None,
+            response_id=existing_response.id if existing_response else None
         )
 
         client.views_open(trigger_id=trigger_id, view=modal)
@@ -133,6 +218,7 @@ def handle_edit_schedule_button(ack, body, client):
         # Build schedule data for modal
         schedule_data = {
             "id": schedule.id,
+            "name": schedule.name,
             "schedule_time": local_time,
             "timezone": schedule.timezone,
             "active_days": schedule.active_days,
@@ -141,14 +227,14 @@ def handle_edit_schedule_button(ack, body, client):
             "questions": schedule.questions
         }
 
-        # Open edit modal with pre-filled data
+        # Push edit modal on top of management modal
         modal = build_standup_schedule_modal(schedule_data)
-        client.views_update(
-            view_id=body["view"]["id"],
+        client.views_push(
+            trigger_id=trigger_id,
             view=modal
         )
 
-        logger.info(f"Opened edit modal for schedule {schedule_id}")
+        logger.info(f"Pushed edit modal for schedule {schedule_id}")
 
     except Exception as e:
         logger.error(f"Error handling edit schedule button: {e}", exc_info=True)
@@ -167,6 +253,7 @@ def handle_toggle_schedule_button(ack, body, client):
 
     schedule_id = int(body["actions"][0]["value"])
     user_id = body["user"]["id"]
+    channel_id = body["view"]["private_metadata"]
 
     try:
         # Toggle schedule
@@ -174,25 +261,38 @@ def handle_toggle_schedule_button(ack, body, client):
 
         status = "active" if schedule.is_active else "paused"
 
-        # TODO: Update scheduler job
+        # Update scheduler job
+        from services.scheduler import add_standup_job, remove_standup_job
+        if schedule.is_active:
+            add_standup_job(
+                schedule_id=schedule.id,
+                schedule_time_utc=schedule.schedule_time,
+                active_days=schedule.active_days
+            )
+        else:
+            remove_standup_job(schedule_id)
 
-        # Close modal and send confirmation
+        # Rebuild management modal with updated data
+        schedules = standup_service.get_user_schedules(user_id, channel_id)
+        blocks = _build_management_modal_blocks(schedules)
+
+        # Update view with refreshed management modal
         client.views_update(
             view_id=body["view"]["id"],
             view={
                 "type": "modal",
-                "title": {"type": "plain_text", "text": "Success"},
+                "title": {"type": "plain_text", "text": "Manage Standups"},
                 "close": {"type": "plain_text", "text": "Close"},
-                "blocks": [
-                    {
-                        "type": "section",
-                        "text": {
-                            "type": "mrkdwn",
-                            "text": f"✅ Schedule #{schedule_id} is now *{status}*"
-                        }
-                    }
-                ]
+                "blocks": blocks,
+                "private_metadata": channel_id
             }
+        )
+
+        # Send ephemeral confirmation
+        client.chat_postEphemeral(
+            channel=channel_id,
+            user=user_id,
+            text=f"✅ Schedule is now *{status}*"
         )
 
         logger.info(f"Toggled schedule {schedule_id} to {status}")
@@ -213,31 +313,61 @@ def handle_delete_schedule_button(ack, body, client):
     ack()
 
     schedule_id = int(body["actions"][0]["value"])
+    user_id = body["user"]["id"]
+    channel_id = body["view"]["private_metadata"]
 
     try:
         # Delete schedule
-        standup_service.delete_standup_schedule(schedule_id)
+        try:
+            standup_service.delete_standup_schedule(schedule_id)
+        except ValueError:
+            # Schedule already deleted (double-click protection)
+            logger.warning(f"Schedule {schedule_id} already deleted")
+            return
 
-        # TODO: Remove scheduler job
+        # Remove scheduler job
+        from services.scheduler import remove_standup_job
+        remove_standup_job(schedule_id)
 
-        # Update modal to show success
-        client.views_update(
-            view_id=body["view"]["id"],
-            view={
-                "type": "modal",
-                "title": {"type": "plain_text", "text": "Deleted"},
-                "close": {"type": "plain_text", "text": "Close"},
-                "blocks": [
-                    {
-                        "type": "section",
-                        "text": {
-                            "type": "mrkdwn",
-                            "text": f"✅ Schedule #{schedule_id} has been deleted"
-                        }
-                    }
-                ]
-            }
-        )
+        # Rebuild management modal with updated data
+        schedules = standup_service.get_user_schedules(user_id, channel_id)
+
+        if schedules:
+            # Still have schedules, show updated management modal
+            blocks = _build_management_modal_blocks(schedules)
+
+            client.views_update(
+                view_id=body["view"]["id"],
+                view={
+                    "type": "modal",
+                    "title": {"type": "plain_text", "text": "Manage Standups"},
+                    "close": {"type": "plain_text", "text": "Close"},
+                    "blocks": blocks,
+                    "private_metadata": channel_id
+                }
+            )
+
+            # Send ephemeral confirmation
+            client.chat_postEphemeral(
+                channel=channel_id,
+                user=user_id,
+                text="✅ Schedule deleted successfully"
+            )
+        else:
+            # No more schedules, show creation modal
+            modal = build_standup_schedule_modal()
+            modal["private_metadata"] = channel_id
+
+            client.views_update(
+                view_id=body["view"]["id"],
+                view=modal
+            )
+
+            client.chat_postEphemeral(
+                channel=channel_id,
+                user=user_id,
+                text="✅ Last schedule deleted"
+            )
 
         logger.info(f"Deleted schedule {schedule_id}")
 

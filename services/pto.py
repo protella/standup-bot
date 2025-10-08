@@ -2,12 +2,13 @@
 Business logic for PTO operations.
 """
 import logging
+from datetime import date
+from collections import defaultdict
+from models.database import get_db_session
+from models.schemas import PTOSchedule
 
 logger = logging.getLogger(__name__)
 
-
-# Placeholder for PTO service functions
-# These will be implemented in the next phase
 
 def create_pto_entry(user_id, user_name, start_date, end_date, note, channels):
     """
@@ -24,11 +25,21 @@ def create_pto_entry(user_id, user_name, start_date, end_date, note, channels):
     Returns:
         PTOSchedule instance
     """
-    logger.info(f"create_pto_entry called - not yet implemented")
-    # TODO: Validate dates
-    # TODO: Create database record
-    # TODO: Return PTO object
-    pass
+    with get_db_session() as session:
+        pto = PTOSchedule(
+            user_id=user_id,
+            user_name=user_name,
+            start_date=start_date,
+            end_date=end_date,
+            note=note,
+            announcement_channels=channels
+        )
+        session.add(pto)
+        session.flush()
+        pto_id = pto.id
+
+    logger.info(f"Created PTO entry {pto_id} for user {user_id}: {start_date} to {end_date}")
+    return pto
 
 
 def get_user_pto_entries(user_id):
@@ -41,10 +52,14 @@ def get_user_pto_entries(user_id):
     Returns:
         List of PTOSchedule instances
     """
-    logger.info(f"get_user_pto_entries called - not yet implemented")
-    # TODO: Query database
-    # TODO: Return list of PTO entries
-    pass
+    with get_db_session() as session:
+        entries = session.query(PTOSchedule).filter(
+            PTOSchedule.user_id == user_id
+        ).order_by(PTOSchedule.start_date.desc()).all()
+
+        # Detach from session
+        session.expunge_all()
+        return entries
 
 
 def delete_pto_entry(pto_id, user_id):
@@ -58,10 +73,19 @@ def delete_pto_entry(pto_id, user_id):
     Returns:
         True if deleted successfully
     """
-    logger.info(f"delete_pto_entry called - not yet implemented")
-    # TODO: Verify ownership
-    # TODO: Delete database record
-    pass
+    with get_db_session() as session:
+        pto = session.query(PTOSchedule).filter(
+            PTOSchedule.id == pto_id,
+            PTOSchedule.user_id == user_id
+        ).first()
+
+        if not pto:
+            raise ValueError(f"PTO entry {pto_id} not found or you don't have permission to delete it")
+
+        session.delete(pto)
+
+    logger.info(f"Deleted PTO entry {pto_id}")
+    return True
 
 
 def get_pto_for_date(target_date):
@@ -74,8 +98,25 @@ def get_pto_for_date(target_date):
     Returns:
         Dict mapping channel IDs to list of user dicts
     """
-    logger.info(f"get_pto_for_date called - not yet implemented")
-    # TODO: Query database for PTO overlapping target_date
-    # TODO: Group by announcement channels
-    # TODO: Return structured dict
-    pass
+    with get_db_session() as session:
+        # Query PTOs that overlap with target_date
+        pto_entries = session.query(PTOSchedule).filter(
+            PTOSchedule.start_date <= target_date,
+            PTOSchedule.end_date >= target_date
+        ).all()
+
+        # Group by announcement channels
+        channel_users = defaultdict(list)
+
+        for pto in pto_entries:
+            user_info = {
+                "user_id": pto.user_id,
+                "user_name": pto.user_name,
+                "note": pto.note
+            }
+
+            # Add user to each of their announcement channels
+            for channel_id in pto.announcement_channels:
+                channel_users[channel_id].append(user_info)
+
+        return dict(channel_users)
