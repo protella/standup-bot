@@ -144,11 +144,36 @@ atexit.register(cleanup)
 
 
 if __name__ == "__main__":
+    import signal
+    import time
+
     logger.info("Starting Standup Bot in Socket Mode")
     logger.info(f"Database: {config.DATABASE_URL}")
     logger.info(f"Timezone: {config.DEFAULT_TIMEZONE}")
 
-    # Start Socket Mode handler
+    # Start Socket Mode handler in non-blocking mode
     handler = SocketModeHandler(slack_app, config.SLACK_APP_TOKEN)
     logger.info("Connecting to Slack via WebSocket...")
-    handler.start()  # Blocks until CTRL+C
+
+    # Start handler in a separate thread (non-blocking)
+    handler.connect()
+    logger.info("Socket Mode connected")
+
+    # Keep main thread alive with signal handling
+    def signal_handler(sig, frame):
+        logger.info("Received shutdown signal")
+        cleanup()
+        exit(0)
+
+    signal.signal(signal.SIGINT, signal_handler)
+    signal.signal(signal.SIGTERM, signal_handler)
+
+    logger.info("Bot is running. Press Ctrl+C to stop.")
+
+    # Keep main thread alive
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        logger.info("Keyboard interrupt received")
+        cleanup()

@@ -3,7 +3,8 @@ Scheduler service for managing recurring tasks.
 """
 import logging
 from datetime import date
-from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.schedulers.blocking import BlockingScheduler
+import threading
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.events import EVENT_JOB_EXECUTED, EVENT_JOB_ERROR, EVENT_JOB_MISSED
 import config
@@ -30,6 +31,7 @@ def job_missed_listener(event):
 
 # Global scheduler instance
 scheduler = None
+scheduler_thread = None
 
 # Global slack client (will be set by app.py)
 slack_client = None
@@ -41,19 +43,34 @@ def set_slack_client(client):
     slack_client = client
 
 
+def _run_scheduler():
+    """Run BlockingScheduler in dedicated thread."""
+    global scheduler
+    try:
+        logger.info("Scheduler thread starting...")
+        scheduler.start()  # This blocks until scheduler.shutdown()
+        logger.info("Scheduler thread stopped")
+    except Exception as e:
+        logger.error(f"Scheduler thread error: {e}", exc_info=True)
+
+
 def init_scheduler():
     """
-    Initialize and start the APScheduler.
+    Initialize and start the APScheduler in a dedicated thread.
     """
-    global scheduler
+    global scheduler, scheduler_thread
 
     if scheduler is not None:
         logger.warning("Scheduler already initialized")
         return scheduler
 
     # Configure scheduler with proper settings for reliable execution
-    # Use ThreadPoolExecutor with dedicated threads for job execution
     from apscheduler.executors.pool import ThreadPoolExecutor
+    from apscheduler.jobstores.memory import MemoryJobStore
+
+    jobstores = {
+        'default': MemoryJobStore()
+    }
 
     executors = {
         'default': ThreadPoolExecutor(10)  # Up to 10 concurrent job threads
@@ -62,10 +79,12 @@ def init_scheduler():
     job_defaults = {
         'coalesce': True,  # Combine multiple missed executions into one
         'max_instances': 3,  # Allow up to 3 instances of same job to run concurrently
-        'misfire_grace_time': 15  # Only fire jobs up to 15 seconds late (not 60!)
+        'misfire_grace_time': 15  # Only fire jobs up to 15 seconds late
     }
 
-    scheduler = BackgroundScheduler(
+    # Use BlockingScheduler in dedicated thread for more reliable execution
+    scheduler = BlockingScheduler(
+        jobstores=jobstores,
         executors=executors,
         job_defaults=job_defaults
     )
@@ -75,9 +94,6 @@ def init_scheduler():
     scheduler.add_listener(job_error_listener, EVENT_JOB_ERROR)
     scheduler.add_listener(job_missed_listener, EVENT_JOB_MISSED)
 
-    scheduler.start()
-    logger.info("Scheduler started successfully")
-    logger.info(f"Scheduler state: {scheduler.state}")
     logger.info(f"Scheduler timezone: {scheduler.timezone}")
 
     # Load all active standup schedules from database and add jobs
@@ -99,6 +115,11 @@ def init_scheduler():
         logger.info("Added daily PTO announcement job")
     except Exception as e:
         logger.error(f"Error adding PTO job: {e}", exc_info=True)
+
+    # Start scheduler in dedicated daemon thread
+    scheduler_thread = threading.Thread(target=_run_scheduler, daemon=True, name="APScheduler")
+    scheduler_thread.start()
+    logger.info("Scheduler started in dedicated thread")
 
     return scheduler
 
@@ -158,7 +179,12 @@ def add_standup_job(schedule_id, schedule_time_utc, active_days):
     )
 
     logger.info(f"Added standup job {job_id} for {schedule_time_utc} UTC on days {day_of_week}")
-    logger.info(f"Job next run time: {job.next_run_time}")
+
+    # Get next run time if scheduler is running
+    if scheduler.running:
+        next_run = scheduler.get_job(job_id).next_run_time
+        logger.info(f"Job next run time: {next_run}")
+
     logger.info(f"Total scheduler jobs: {len(scheduler.get_jobs())}")
     return job_id
 
