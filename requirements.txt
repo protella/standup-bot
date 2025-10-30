@@ -1,0 +1,18 @@
+# Slack
+slack-bolt>=1.18.0
+slack-sdk>=3.23.0
+
+# Database
+sqlalchemy>=2.0.0
+
+# Async
+aiohttp>=3.9.0
+
+# Timezone
+pytz>=2023.3
+
+# Logging
+structlog>=23.2.0
+
+# Environment
+python-dotenv>=1.0.0
