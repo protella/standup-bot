@@ -99,23 +99,46 @@ class StandupService:
         Args:
             schedule_id: Schedule ID
             user_id: Slack user ID
-            date_str: Date string in format "YYYY-MM-DD"
+            date_str: Date string in format "YYYY-MM-DD" (in schedule's local timezone)
 
         Returns:
             StandupResponse instance or None
         """
-        # Parse date
+        import pytz
+
+        # Get schedule to determine timezone
+        schedule = (
+            self.db.query(StandupSchedule)
+            .filter(StandupSchedule.id == schedule_id)
+            .first()
+        )
+
+        if not schedule:
+            return None
+
+        # Parse date and create timezone-aware datetimes
         target_date = datetime.strptime(date_str, "%Y-%m-%d").date()
-        start_of_day = datetime.combine(target_date, datetime.min.time())
-        end_of_day = datetime.combine(target_date, datetime.max.time())
+        tz = pytz.timezone(schedule.timezone)
+
+        # Create start and end of day in schedule's timezone
+        start_of_day_local = tz.localize(
+            datetime.combine(target_date, datetime.min.time())
+        )
+        end_of_day_local = tz.localize(
+            datetime.combine(target_date, datetime.max.time())
+        )
+
+        # Convert to UTC for database comparison
+        start_of_day_utc = start_of_day_local.astimezone(pytz.UTC).replace(tzinfo=None)
+        end_of_day_utc = end_of_day_local.astimezone(pytz.UTC).replace(tzinfo=None)
 
         response = (
             self.db.query(StandupResponse)
             .filter(
                 StandupResponse.schedule_id == schedule_id,
                 StandupResponse.user_id == user_id,
-                StandupResponse.submitted_at >= start_of_day,
-                StandupResponse.submitted_at <= end_of_day,
+                StandupResponse.submitted_at >= start_of_day_utc,
+                StandupResponse.submitted_at <= end_of_day_utc,
             )
             .first()
         )
