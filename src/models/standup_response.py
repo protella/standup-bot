@@ -23,6 +23,9 @@ class StandupResponse(Base):
     # Thread support
     thread_ts = Column(String, nullable=True)
 
+    # Message tracking (for edits)
+    message_ts = Column(String, nullable=True)  # Slack message timestamp for editing
+
     # Response data
     answers = Column(JSON, nullable=False)  # {"Q1": "Answer1", "Q2": "Answer2"}
 

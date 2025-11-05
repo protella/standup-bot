@@ -193,22 +193,38 @@ class StandupService:
         )
 
         try:
-            # Determine where to post
-            if schedule.post_location == "thread" and thread_ts:
-                # Post in thread
-                await client.chat_postMessage(
-                    channel=channel_id, text=formatted_message, thread_ts=thread_ts
+            if is_edit and response.message_ts:
+                # Update existing message
+                await client.chat_update(
+                    channel=channel_id,
+                    ts=response.message_ts,
+                    text=formatted_message,
+                )
+                logger.info(
+                    f"Updated standup response: schedule_id={schedule_id}, "
+                    f"user_id={user_id}, message_ts={response.message_ts}"
                 )
             else:
-                # Post in channel
-                await client.chat_postMessage(
-                    channel=channel_id, text=formatted_message
-                )
+                # Post new message
+                if schedule.post_location == "thread" and thread_ts:
+                    # Post in thread
+                    slack_response = await client.chat_postMessage(
+                        channel=channel_id, text=formatted_message, thread_ts=thread_ts
+                    )
+                else:
+                    # Post in channel
+                    slack_response = await client.chat_postMessage(
+                        channel=channel_id, text=formatted_message
+                    )
 
-            logger.info(
-                f"Posted standup response: schedule_id={schedule_id}, "
-                f"user_id={user_id}, is_edit={is_edit}"
-            )
+                # Store message timestamp for future edits
+                response.message_ts = slack_response["ts"]
+                self.db.commit()
+
+                logger.info(
+                    f"Posted standup response: schedule_id={schedule_id}, "
+                    f"user_id={user_id}, message_ts={response.message_ts}"
+                )
 
         except SlackApiError as e:
             error_code = e.response.get("error", "")
