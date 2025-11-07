@@ -1,5 +1,5 @@
 """PTO service for managing out-of-office schedules and announcements."""
-from typing import List, Dict
+from typing import List, Dict, Optional
 from datetime import datetime, date
 from sqlalchemy.orm import Session
 from sqlalchemy import and_
