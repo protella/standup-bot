@@ -318,7 +318,7 @@ def register_modal_handlers(app: AsyncApp):
             ]
             end_date_str = values["end_date"]["end_date_picker"]["selected_date"]
             note = values["note"]["note_input"].get("value", "")
-            channels = values["channels"]["channels_select"]["selected_channels"]
+            channels = values["channels"]["channels_select"]["selected_conversations"]
 
             # Validation
             errors = {}

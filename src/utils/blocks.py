@@ -494,11 +494,16 @@ def build_pto_modal(existing_ptos: List[Dict]) -> Dict:
             "block_id": "channels",
             "label": {"type": "plain_text", "text": "Announcement Channels"},
             "element": {
-                "type": "multi_channels_select",
+                "type": "multi_conversations_select",
                 "action_id": "channels_select",
                 "placeholder": {
                     "type": "plain_text",
                     "text": "Select channels for announcements",
+                },
+                "filter": {
+                    "include": ["public", "private"],
+                    "exclude_external_shared_channels": True,
+                    "exclude_bot_users": True,
                 },
             },
         },

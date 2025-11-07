@@ -95,7 +95,7 @@ def register_command_handlers(app: AsyncApp):
             if channel_id:
                 for block in modal["blocks"]:
                     if block.get("block_id") == "channels":
-                        block["element"]["initial_channels"] = [channel_id]
+                        block["element"]["initial_conversations"] = [channel_id]
 
             await client.views_open(trigger_id=command["trigger_id"], view=modal)
 
