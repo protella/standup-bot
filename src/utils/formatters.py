@@ -37,7 +37,7 @@ def format_pto_announcement(users_out: List[Dict[str, str]]) -> str:
     Returns:
         Formatted message string
     """
-    message = "🏖️ *Out of Office Today*\n\n---\n\n"
+    message = "🏖️ *Out of Office Today*\n\n"
 
     # Sort by user name
     sorted_users = sorted(users_out, key=lambda x: x["user_name"].lower())
@@ -46,7 +46,7 @@ def format_pto_announcement(users_out: List[Dict[str, str]]) -> str:
         note = f" - {user['note']}" if user.get("note") else ""
         message += f"• {user['user_name']}{note}\n"
 
-    message += "\n---\n\n_Have a great day, team!_"
+    message += "\n_Have a great day, team!_"
 
     return message
 
