@@ -532,12 +532,24 @@ def build_pto_modal(existing_ptos: List[Dict]) -> Dict:
                 {
                     "type": "section",
                     "text": {"type": "mrkdwn", "text": info_text},
-                    "accessory": {
-                        "type": "button",
-                        "text": {"type": "plain_text", "text": "Delete"},
-                        "style": "danger",
-                        "action_id": f"delete_pto|{pto['id']}",
-                    },
+                }
+            )
+            blocks.append(
+                {
+                    "type": "actions",
+                    "elements": [
+                        {
+                            "type": "button",
+                            "text": {"type": "plain_text", "text": "Edit"},
+                            "action_id": f"edit_pto|{pto['id']}",
+                        },
+                        {
+                            "type": "button",
+                            "text": {"type": "plain_text", "text": "Delete"},
+                            "style": "danger",
+                            "action_id": f"delete_pto|{pto['id']}",
+                        },
+                    ],
                 }
             )
             blocks.append({"type": "divider"})
@@ -558,5 +570,81 @@ def build_pto_modal(existing_ptos: List[Dict]) -> Dict:
         "title": {"type": "plain_text", "text": "Manage PTO"},
         "submit": {"type": "plain_text", "text": "Add PTO"},
         "close": {"type": "plain_text", "text": "Close"},
+        "blocks": blocks,
+    }
+
+
+def build_pto_edit_modal(pto_data: Dict) -> Dict:
+    """Build modal for editing an existing PTO entry."""
+    blocks = [
+        {
+            "type": "header",
+            "text": {"type": "plain_text", "text": "Edit PTO Entry"},
+        },
+        {
+            "type": "input",
+            "block_id": "start_date",
+            "label": {"type": "plain_text", "text": "Start Date"},
+            "element": {
+                "type": "datepicker",
+                "action_id": "start_date_picker",
+                "initial_date": str(pto_data["start_date"]),
+                "placeholder": {"type": "plain_text", "text": "Select start date"},
+            },
+        },
+        {
+            "type": "input",
+            "block_id": "end_date",
+            "label": {"type": "plain_text", "text": "End Date"},
+            "element": {
+                "type": "datepicker",
+                "action_id": "end_date_picker",
+                "initial_date": str(pto_data["end_date"]),
+                "placeholder": {"type": "plain_text", "text": "Select end date"},
+            },
+        },
+        {
+            "type": "input",
+            "block_id": "note",
+            "label": {"type": "plain_text", "text": "Note (optional)"},
+            "optional": True,
+            "element": {
+                "type": "plain_text_input",
+                "action_id": "note_input",
+                "initial_value": pto_data.get("note", ""),
+                "placeholder": {
+                    "type": "plain_text",
+                    "text": "e.g., Vacation, Sick leave, Conference",
+                },
+                "max_length": 100,
+            },
+        },
+        {
+            "type": "input",
+            "block_id": "channels",
+            "label": {"type": "plain_text", "text": "Announcement Channels"},
+            "element": {
+                "type": "multi_conversations_select",
+                "action_id": "channels_select",
+                "initial_conversations": pto_data["announcement_channels"],
+                "placeholder": {
+                    "type": "plain_text",
+                    "text": "Select channels for announcements",
+                },
+                "filter": {
+                    "include": ["public", "private"],
+                    "exclude_external_shared_channels": True,
+                    "exclude_bot_users": True,
+                },
+            },
+        },
+    ]
+
+    return {
+        "type": "modal",
+        "callback_id": f"edit_pto_modal|{pto_data['id']}",
+        "title": {"type": "plain_text", "text": "Edit PTO"},
+        "submit": {"type": "plain_text", "text": "Update"},
+        "close": {"type": "plain_text", "text": "Cancel"},
         "blocks": blocks,
     }

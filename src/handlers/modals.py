@@ -390,3 +390,96 @@ def register_modal_handlers(app: AsyncApp):
             logger.error(f"Error processing PTO modal: {e}", exc_info=True)
             await ack()
             return
+
+    @app.view(re.compile(r"edit_pto_modal\|\d+"))
+    async def handle_edit_pto_submission(ack, body, client, view):
+        """Handle edit PTO modal submission."""
+        user_id = body["user"]["id"]
+
+        # Extract PTO ID from callback_id
+        callback_id = view["callback_id"]
+        pto_id = int(callback_id.split("|")[1])
+
+        # Extract values from modal
+        values = view["state"]["values"]
+
+        try:
+            start_date_str = values["start_date"]["start_date_picker"][
+                "selected_date"
+            ]
+            end_date_str = values["end_date"]["end_date_picker"]["selected_date"]
+            note = values["note"]["note_input"].get("value", "")
+            channels = values["channels"]["channels_select"]["selected_conversations"]
+
+            # Validation
+            errors = {}
+
+            if not start_date_str:
+                errors["start_date"] = "Start date is required"
+            if not end_date_str:
+                errors["end_date"] = "End date is required"
+            if not channels:
+                errors["channels"] = "At least one channel must be selected"
+
+            if start_date_str and end_date_str:
+                start_date = datetime.strptime(start_date_str, "%Y-%m-%d").date()
+                end_date = datetime.strptime(end_date_str, "%Y-%m-%d").date()
+                today = datetime.now().date()
+
+                if start_date < today:
+                    errors["start_date"] = "Start date cannot be in the past"
+                if end_date < start_date:
+                    errors["end_date"] = "End date must be after start date"
+
+            if errors:
+                await ack(response_action="errors", errors=errors)
+                return
+
+            await ack(response_action="clear")
+
+            # Update PTO
+            db = SessionLocal()
+            try:
+                pto_service = PTOService(db)
+
+                pto = pto_service.update_pto(
+                    pto_id=pto_id,
+                    start_date=start_date,
+                    end_date=end_date,
+                    note=note if note else None,
+                    announcement_channels=channels,
+                )
+
+                if pto:
+                    # Format date range for confirmation
+                    from src.utils.formatters import format_date_range, format_channel_list
+
+                    date_range = format_date_range(start_date_str, end_date_str)
+                    channels_text = format_channel_list(channels)
+
+                    await client.chat_postEphemeral(
+                        channel=user_id,
+                        user=user_id,
+                        text=f"✅ PTO updated for {date_range}\nAnnouncements will be posted to: {channels_text}",
+                    )
+                else:
+                    await client.chat_postEphemeral(
+                        channel=user_id,
+                        user=user_id,
+                        text="❌ PTO entry not found.",
+                    )
+
+            except Exception as e:
+                logger.error(f"Error updating PTO: {e}", exc_info=True)
+                await client.chat_postEphemeral(
+                    channel=user_id,
+                    user=user_id,
+                    text="❌ An error occurred updating your PTO entry. Please try again.",
+                )
+            finally:
+                db.close()
+
+        except Exception as e:
+            logger.error(f"Error processing edit PTO modal: {e}", exc_info=True)
+            await ack()
+            return

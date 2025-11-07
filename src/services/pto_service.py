@@ -84,6 +84,55 @@ class PTOService:
 
         return ptos
 
+    def get_pto_by_id(self, pto_id: int) -> Optional[PTOSchedule]:
+        """
+        Get a PTO entry by ID.
+
+        Args:
+            pto_id: PTO entry ID
+
+        Returns:
+            PTOSchedule instance or None
+        """
+        return self.db.query(PTOSchedule).filter(PTOSchedule.id == pto_id).first()
+
+    def update_pto(
+        self,
+        pto_id: int,
+        start_date: date,
+        end_date: date,
+        note: Optional[str],
+        announcement_channels: List[str],
+    ) -> Optional[PTOSchedule]:
+        """
+        Update an existing PTO entry.
+
+        Args:
+            pto_id: PTO entry ID
+            start_date: First day out
+            end_date: Last day out
+            note: Optional note
+            announcement_channels: List of channel IDs for announcements
+
+        Returns:
+            Updated PTOSchedule instance or None if not found
+        """
+        pto = self.db.query(PTOSchedule).filter(PTOSchedule.id == pto_id).first()
+        if not pto:
+            return None
+
+        pto.start_date = start_date
+        pto.end_date = end_date
+        pto.note = note
+        pto.announcement_channels = announcement_channels
+
+        self.db.commit()
+        self.db.refresh(pto)
+
+        logger.info(f"Updated PTO entry: id={pto_id}")
+
+        return pto
+
     def delete_pto(self, pto_id: int) -> bool:
         """
         Delete a PTO entry.

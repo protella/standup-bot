@@ -323,6 +323,43 @@ def register_action_handlers(app: AsyncApp):
         finally:
             db.close()
 
+    @app.action(re.compile(r"edit_pto\|\d+"))
+    async def handle_edit_pto_button(ack, body, client, action):
+        """Handle 'Edit' button from PTO modal."""
+        await ack()
+
+        user_id = body["user"]["id"]
+        pto_id = int(action["action_id"].split("|")[1])
+
+        db = SessionLocal()
+        try:
+            pto_service = PTOService(db)
+            pto = pto_service.get_pto_by_id(pto_id)
+
+            if not pto:
+                logger.warning(f"PTO {pto_id} not found for edit")
+                return
+
+            # Build edit modal with existing data
+            from src.utils.blocks import build_pto_edit_modal
+
+            pto_data = {
+                "id": pto.id,
+                "start_date": pto.start_date,
+                "end_date": pto.end_date,
+                "note": pto.note or "",
+                "announcement_channels": pto.announcement_channels,
+            }
+
+            modal = build_pto_edit_modal(pto_data)
+
+            await client.views_push(trigger_id=body["trigger_id"], view=modal)
+
+        except Exception as e:
+            logger.error(f"Error opening edit PTO modal: {e}", exc_info=True)
+        finally:
+            db.close()
+
     @app.action(re.compile(r"delete_pto\|\d+"))
     async def handle_delete_pto_button(ack, body, client, action):
         """Handle 'Delete' button from PTO modal."""
