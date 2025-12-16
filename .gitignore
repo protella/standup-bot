@@ -56,3 +56,6 @@ htmlcov/
 
 # Gunicorn
 gunicorn.pid
+
+# AI Assistant
+CLAUDE.md
