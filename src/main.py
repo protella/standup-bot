@@ -3,6 +3,10 @@ import asyncio
 from slack_bolt.async_app import AsyncApp
 from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
 from slack_sdk.web.async_client import AsyncWebClient
+from slack_sdk.http_retry.builtin_async_handlers import (
+    AsyncConnectionErrorRetryHandler,
+    AsyncRateLimitErrorRetryHandler,
+)
 from src.config import SLACK_BOT_TOKEN, SLACK_APP_TOKEN
 from src.database import init_db
 from src.handlers.commands import register_command_handlers
@@ -37,8 +41,16 @@ async def main():
     init_db()
     logger.info("Database initialized")
 
-    # Create Slack client for schedulers
-    client = AsyncWebClient(token=SLACK_BOT_TOKEN)
+    # Create Slack client for schedulers. Raise retry counts beyond the SDK
+    # default of 1 so short-lived DNS/connection blips (WSL2 resolver rotation,
+    # transient network hiccups) don't drop scheduled posts.
+    client = AsyncWebClient(
+        token=SLACK_BOT_TOKEN,
+        retry_handlers=[
+            AsyncConnectionErrorRetryHandler(max_retry_count=3),
+            AsyncRateLimitErrorRetryHandler(max_retry_count=3),
+        ],
+    )
 
     # Start all async tasks concurrently
     logger.info("Starting async tasks...")

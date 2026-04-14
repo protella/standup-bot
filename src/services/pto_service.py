@@ -3,11 +3,13 @@ from typing import List, Dict, Optional
 from datetime import datetime, date
 from sqlalchemy.orm import Session
 from sqlalchemy import and_
+from aiohttp import ClientConnectionError
 from slack_sdk.web.async_client import AsyncWebClient
 from slack_sdk.errors import SlackApiError
 from src.models.pto_schedule import PTOSchedule
 from src.utils.formatters import format_pto_announcement
 from src.utils.logger import get_logger
+from src.utils.retry import retry_on_connection_error
 
 logger = get_logger(__name__)
 
@@ -212,7 +214,12 @@ class PTOService:
 
                 message = format_pto_announcement(list(unique_users))
 
-                await client.chat_postMessage(channel=channel_id, text=message)
+                await retry_on_connection_error(
+                    lambda cid=channel_id, msg=message: client.chat_postMessage(
+                        channel=cid, text=msg
+                    ),
+                    description=f"PTO announcement ({channel_id})",
+                )
 
                 logger.info(
                     f"Posted PTO announcement to {channel_id} with {len(unique_users)} users"
@@ -223,6 +230,12 @@ class PTOService:
                 logger.warning(
                     f"Slack API error posting PTO announcement: {error_code}, "
                     f"channel={channel_id}"
+                )
+                # Continue with other channels
+            except ClientConnectionError as e:
+                logger.warning(
+                    f"Connection error posting PTO announcement after retries, "
+                    f"channel={channel_id}: {e}"
                 )
                 # Continue with other channels
 

@@ -15,6 +15,7 @@ from src.database import SessionLocal
 from src.config import SCHEDULER_POLL_INTERVAL, DEFAULT_TIMEZONE, WORKDAY_START_TIME
 from src.utils.timezone import get_current_weekday, get_current_date
 from src.utils.logger import get_logger
+from src.utils.retry import retry_on_connection_error
 
 logger = get_logger(__name__)
 
@@ -115,9 +116,15 @@ async def fire_standup_job(schedule: StandupSchedule, client: AsyncWebClient):
         # Log execution BEFORE posting (prevents double-fire on retry)
         await log_execution(db, schedule.id, today_str)
 
-        # Post standup prompt
+        # Post standup prompt with retry on transient connection errors.
+        # log_execution above already reserved the slot, so if all retries
+        # fail we lose this standup for the day — same as the pre-retry
+        # behavior, just with a much wider blip-tolerance window.
         standup_service = StandupService(db)
-        await standup_service.post_standup_prompt(schedule, client)
+        await retry_on_connection_error(
+            lambda: standup_service.post_standup_prompt(schedule, client),
+            description=f"standup post (schedule {schedule.id})",
+        )
 
         logger.info(
             f"Posted standup prompt for schedule {schedule.id} in channel {schedule.channel_id}"
